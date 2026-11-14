@@ -44,8 +44,8 @@ const FORMAT_LABELS: Record<LinkedInFormat, string> = {
 const NONE_VALUE = "__none__";
 
 const MAPPING_FIELDS: Array<{ key: keyof ColumnMapping; label: string; required?: boolean }> = [
-  { key: "name", label: "Nom", required: true },
-  { key: "nameSecondary", label: "Nom — 2e colonne (si prénom/nom séparés)" },
+  { key: "name", label: "Nom complet (ou Prénom si séparé)", required: true },
+  { key: "nameSecondary", label: "Nom de famille — 2e colonne (si prénom/nom séparés)" },
   { key: "email", label: "Email" },
   { key: "company", label: "Entreprise" },
   { key: "jobTitle", label: "Poste" },
