@@ -17,10 +17,19 @@
  */
 
 import { useState, useEffect, useCallback } from "react";
-import { Search, Upload, Loader2, ListChecks } from "lucide-react";
+import { Search, Upload, Loader2, ListChecks, Users } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { getUserWorkspace } from "@/actions/leads";
+import { getProspectLists } from "@/actions/prospect-lists";
+import { getProspectsForCrm } from "@/actions/crm";
 import { SourcerRadarTabs } from "@/components/modules/goskalle/sourcer-radar-tabs";
 import { LinkedInImportDialog, type ImportedProspectSummary } from "@/components/prospection/linkedin-import-dialog";
 import { CampaignWizard } from "@/components/campaigns/campaign-wizard";
@@ -36,11 +45,22 @@ export default function GoskalleCampaignsPage() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const { enriching, enrichThenOpen } = useEnrichBeforeCampaign(workspaceId);
 
+  const [lists, setLists] = useState<Array<{ id: string; name: string; _count: { prospects: number } }>>([]);
+  const [selectedListId, setSelectedListId] = useState<string>("");
+  const [loadingList, setLoadingList] = useState(false);
+
   useEffect(() => {
     getUserWorkspace().then((r) => {
       if (r.success && r.workspaceId) setWorkspaceId(r.workspaceId);
     });
   }, []);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    getProspectLists(workspaceId).then((r) => {
+      if (r.success && r.data) setLists(r.data);
+    });
+  }, [workspaceId]);
 
   const handleImported = useCallback(
     async (prospects: ImportedProspectSummary[]) => {
@@ -53,6 +73,31 @@ export default function GoskalleCampaignsPage() {
     },
     [enrichThenOpen]
   );
+
+  const handleUseExistingList = useCallback(async () => {
+    if (!workspaceId || !selectedListId) return;
+    setLoadingList(true);
+    try {
+      const res = await getProspectsForCrm(workspaceId, "all", selectedListId);
+      if (!res.success || !res.data || res.data.length === 0) {
+        toast.error("Cette liste ne contient aucun prospect.");
+        return;
+      }
+      const mapped: ImportedProspectSummary[] = res.data.map((p) => ({
+        id: p.id,
+        name: p.name,
+        email: p.email,
+        company: p.company,
+        jobTitle: p.jobTitle,
+      }));
+      await enrichThenOpen(mapped, (enriched) => {
+        setImportedProspects(enriched);
+        setWizardOpen(true);
+      });
+    } finally {
+      setLoadingList(false);
+    }
+  }, [workspaceId, selectedListId, enrichThenOpen]);
 
   if (!workspaceId) {
     return (
@@ -78,6 +123,9 @@ export default function GoskalleCampaignsPage() {
           </TabsTrigger>
           <TabsTrigger value="import" className="gk-tabtrigger">
             <Upload className="h-4 w-4 mr-2" /> Import de liste
+          </TabsTrigger>
+          <TabsTrigger value="existing" className="gk-tabtrigger">
+            <Users className="h-4 w-4 mr-2" /> Liste existante
           </TabsTrigger>
           <TabsTrigger value="suivi" className="gk-tabtrigger">
             <ListChecks className="h-4 w-4 mr-2" /> Suivi
@@ -116,6 +164,67 @@ export default function GoskalleCampaignsPage() {
               )}
               {enriching ? "Enrichissement en cours…" : "Choisir un fichier CSV"}
             </Button>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="existing">
+          <div
+            className="rounded-2xl p-8 flex flex-col items-center justify-center text-center gap-4"
+            style={{ background: "var(--bg-card)", border: "1px dashed var(--line)" }}
+          >
+            <div
+              className="h-12 w-12 rounded-xl flex items-center justify-center"
+              style={{ background: "var(--amber-soft)", border: "1px solid var(--amber-line)" }}
+            >
+              <Users className="h-6 w-6" style={{ color: "var(--amber-fg)" }} />
+            </div>
+            {lists.length === 0 ? (
+              <div>
+                <p className="font-display font-bold text-[15px]" style={{ color: "var(--fg)" }}>
+                  Aucune liste pour l&apos;instant
+                </p>
+                <p className="text-[12px] mt-1 max-w-sm" style={{ color: "var(--fg-mute)" }}>
+                  Les listes se créent en important un CSV depuis l&apos;onglet
+                  &quot;Import de liste&quot;.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <p className="font-display font-bold text-[15px]" style={{ color: "var(--fg)" }}>
+                    Relancer une campagne sur une liste existante
+                  </p>
+                  <p className="text-[12px] mt-1 max-w-sm" style={{ color: "var(--fg-mute)" }}>
+                    Choisis une liste déjà importée — le wizard s&apos;ouvre avec
+                    tous ses prospects, comme pour un nouvel import.
+                  </p>
+                </div>
+                <Select value={selectedListId} onValueChange={setSelectedListId}>
+                  <SelectTrigger className="w-72">
+                    <SelectValue placeholder="Choisir une liste" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lists.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.name} ({l._count.prospects} prospects)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  onClick={handleUseExistingList}
+                  disabled={!selectedListId || enriching || loadingList}
+                  className="rounded-xl"
+                >
+                  {enriching || loadingList ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Users className="h-4 w-4 mr-2" />
+                  )}
+                  {enriching || loadingList ? "Chargement…" : "Lancer une campagne"}
+                </Button>
+              </>
+            )}
           </div>
         </TabsContent>
 
