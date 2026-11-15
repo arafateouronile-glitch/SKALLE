@@ -26,7 +26,7 @@ import { useState, useCallback } from "react";
 import { toast } from "sonner";
 import { enrichSelectedProspectsAction, type EnrichedProspectSummary } from "@/actions/cso-sales";
 
-const SYNC_ENRICH_CAP = 5;
+export const SYNC_ENRICH_CAP = 5;
 
 export function useEnrichBeforeCampaign(workspaceId: string | null) {
   const [enriching, setEnriching] = useState(false);

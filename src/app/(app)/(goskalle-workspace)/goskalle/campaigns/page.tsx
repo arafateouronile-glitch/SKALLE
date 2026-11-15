@@ -28,13 +28,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getUserWorkspace } from "@/actions/leads";
-import { getProspectLists } from "@/actions/prospect-lists";
+import { getProspectLists, requeueEnrichmentForProspects } from "@/actions/prospect-lists";
 import { getProspectsForCrm } from "@/actions/crm";
 import { SourcerRadarTabs } from "@/components/modules/goskalle/sourcer-radar-tabs";
 import { LinkedInImportDialog, type ImportedProspectSummary } from "@/components/prospection/linkedin-import-dialog";
 import { CampaignWizard } from "@/components/campaigns/campaign-wizard";
 import { CampaignDashboard } from "@/components/campaigns/campaign-dashboard";
-import { useEnrichBeforeCampaign } from "@/hooks/use-enrich-before-campaign";
+import { useEnrichBeforeCampaign, SYNC_ENRICH_CAP } from "@/hooks/use-enrich-before-campaign";
 import { toast } from "sonner";
 
 export default function GoskalleCampaignsPage() {
@@ -90,6 +90,19 @@ export default function GoskalleCampaignsPage() {
         company: p.company,
         jobTitle: p.jobTitle,
       }));
+
+      // Ces prospects existent déjà — leur `prospect/created` a déjà eu lieu
+      // une fois (et a pu échouer, ex. crédits épuisés). Contrairement à un
+      // import frais, rien ne les remet en file pour l'enrichissement
+      // arrière-plan : on le fait nous-mêmes pour le surplus au-delà du
+      // plafond synchrone, sinon ils restent figés pour toujours.
+      const rest = mapped.slice(SYNC_ENRICH_CAP).filter((p) => !p.email);
+      if (rest.length > 0) {
+        requeueEnrichmentForProspects(workspaceId, rest.map((p) => p.id)).catch(() => {
+          /* best-effort */
+        });
+      }
+
       await enrichThenOpen(mapped, (enriched) => {
         setImportedProspects(enriched);
         setWizardOpen(true);
