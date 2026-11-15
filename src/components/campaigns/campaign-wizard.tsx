@@ -55,6 +55,7 @@ import {
 } from "@/actions/campaigns";
 import { toast } from "sonner";
 import { CREDIT_COSTS } from "@/lib/credits";
+import { SmtpConfigForm } from "@/components/campaigns/smtp-config-form";
 
 interface Prospect {
   id: string;
@@ -126,6 +127,7 @@ export function CampaignWizard({
   // Step 4: Confirmation
   const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [smtpVerified, setSmtpVerified] = useState(false);
+  const [smtpDialogOpen, setSmtpDialogOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -847,18 +849,44 @@ export function CampaignWizard({
                 ) : (
                   <>
                     <AlertTriangle className="h-5 w-5 text-red-400" />
-                    <div>
+                    <div className="flex-1">
                       <div className="text-sm font-medium text-red-400">
                         SMTP non configuré
                       </div>
                       <div className="text-xs text-red-400/70">
-                        Configurez votre SMTP dans l'onglet dédié avant de créer la campagne
+                        Configurez votre SMTP pour pouvoir créer la campagne
                       </div>
                     </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-red-300 text-red-700 hover:bg-red-50"
+                      onClick={() => setSmtpDialogOpen(true)}
+                    >
+                      Configurer maintenant
+                    </Button>
                   </>
                 )}
               </CardContent>
             </Card>
+
+            <Dialog
+              open={smtpDialogOpen}
+              onOpenChange={(open) => {
+                setSmtpDialogOpen(open);
+                if (!open) checkSmtp();
+              }}
+            >
+              <DialogContent className="bg-white border-gray-200 max-w-3xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle className="text-gray-900">Configurer un compte d&apos;envoi</DialogTitle>
+                  <DialogDescription className="text-gray-500">
+                    Nécessaire pour envoyer cette campagne — tu pourras revenir ici une fois configuré.
+                  </DialogDescription>
+                </DialogHeader>
+                <SmtpConfigForm workspaceId={workspaceId} />
+              </DialogContent>
+            </Dialog>
 
             <div className="flex items-center gap-2 text-xs text-gray-9000">
               <Info className="h-3 w-3" />
