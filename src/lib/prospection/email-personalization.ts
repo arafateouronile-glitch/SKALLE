@@ -418,6 +418,11 @@ Tu es un expert en cold email B2B avec un taux de réponse de 20%+ (top 1%).
 ${prospect.industry ? `- Industrie: ${prospect.industry}` : ""}
 ${prospect.location ? `- Localisation: ${prospect.location}` : ""}
 
+**CONTEXTE PRODUIT (OBLIGATOIRE — ce que NOUS vendons, à respecter sur TOUTES les étapes, pas seulement la dernière) :**
+- Notre entreprise: ${ourCompany}
+- ${ourOffer}
+→ Chaque message doit parler de CE produit précis, jamais d'un pitch générique de prospection/vente sans rapport.
+
 **RECHERCHE:**
 ${research.companyNews.length > 0 ? `- Actualités récentes: ${research.companyNews.join(", ")}` : ""}
 ${research.hiringSignals.length > 0 ? `- Recrutements actifs détectés: ${research.hiringSignals.join(", ")}` : ""}
@@ -443,7 +448,7 @@ ${sequenceStep === 1 ? `
 ` : sequenceStep === 3 ? `
 **MESSAGE 3 - SOFT INTRO:**
 - MAX 125 mots
-- Introduction douce de notre offre (${ourOffer})
+- Introduction douce de notre offre (cf. CONTEXTE PRODUIT ci-dessus)
 - Lier à leur pain point spécifique
 - Proposition claire mais non-pushy
 - Faciliter la réponse ("juste répondre X si intéressé")
@@ -763,7 +768,8 @@ ${footer}`;
     return `
 <p>Bonjour ${firstName},</p>
 
-<p>Je souhaitais vous présenter rapidement ${ourOffer}.</p>
+<p>Je souhaitais vous présenter rapidement notre solution :</p>
+<p>${ourOffer.replace(/\n/g, "<br/>")}</p>
 
 <p>${research.socialProof[0] ? `${research.socialProof[0]} et d'autres clients` : "Nos clients"} ont obtenu des résultats concrets en l'utilisant pour ${research.painPoints[0] || "accélérer leur croissance"}.</p>
 

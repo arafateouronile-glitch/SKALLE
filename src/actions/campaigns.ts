@@ -10,7 +10,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { verifySmtpConnection, SMTP_PRESETS } from "@/lib/email/smtp-transport";
 import { encrypt, decryptIfNeeded } from "@/lib/encryption";
-import { personalizeEmail, hasAIPersonalization } from "@/lib/email/personalize-email";
+import { personalizeEmail, hasAIPersonalization, buildProductContext } from "@/lib/email/personalize-email";
 import { useCredits } from "@/lib/credits";
 import { getDefaultCampaignTemplates, type StepTemplate } from "@/lib/email/template-personalization";
 import { getOpenAI } from "@/lib/ai/langchain";
@@ -309,6 +309,10 @@ export async function createCampaign(
     prospectIds: string[];
     stepTemplates: StepTemplate[];
     personalizationMode: "ai" | "template";
+    /** But de la campagne saisi dans le wizard — persisté pour que la
+     * personnalisation IA (synchrone ou via le job Inngest `autoLaunch`)
+     * sache ce que cette campagne cherche à accomplir, cf. `buildProductContext`. */
+    goal?: string;
     smtpConfigId?: string;
     /** Enchaîne automatiquement personnalisation + lancement en tâche de
      * fond (événement `campaign/personalize-and-launch`) une fois la
@@ -344,6 +348,7 @@ export async function createCampaign(
     const campaign = await prisma.emailCampaign.create({
       data: {
         name: data.name,
+        goal: data.goal || null,
         workspaceId,
         smtpConfigId: data.smtpConfigId || null,
         stepTemplates: data.stepTemplates as any,
@@ -517,11 +522,12 @@ export async function previewPersonalization(
   workspaceId: string,
   prospectId: string,
   stepTemplate: StepTemplate,
-  mode: "ai" | "template"
+  mode: "ai" | "template",
+  campaignGoal?: string
 ): Promise<{ success: boolean; data?: { subject: string; content: string; score: number }; error?: string }> {
   try {
     const session = await requireAuth();
-    await requireWorkspace(workspaceId, session.user!.id!);
+    const workspace = await requireWorkspace(workspaceId, session.user!.id!);
 
     const prospect = await prisma.prospect.findFirst({
       where: { id: prospectId, workspaceId },
@@ -549,7 +555,7 @@ export async function previewPersonalization(
     const sender = {
       name: smtpConfig?.fromName || "Équipe",
       email: smtpConfig?.fromEmail || "",
-      company: "Skalle",
+      company: workspace.name,
     };
 
     const result = await personalizeEmail({
@@ -557,6 +563,7 @@ export async function previewPersonalization(
       stepTemplate,
       mode,
       sender,
+      ourOffer: buildProductContext(workspace.brandVoice, campaignGoal),
     });
 
     return {

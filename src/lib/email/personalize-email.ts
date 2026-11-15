@@ -52,6 +52,38 @@ export function hasAIPersonalization(): boolean {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 🏷️ CONTEXTE PRODUIT — Brand Voice + but de la campagne
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Construit le texte de contexte produit injecté comme `ourOffer` dans la
+ * personnalisation IA — sans lui, le prompt ne contient aucune information
+ * sur ce que l'entreprise vend réellement, et l'IA invente un pitch
+ * générique. Lit défensivement `workspace.brandVoice` (clés `offer`,
+ * `uniqueValue`, `targetResult`, `productFeatures`, `socialProof` — cf.
+ * `brand-voice-enricher.ts`) et complète avec le but précis de cette
+ * campagne (déjà demandé obligatoirement dans le wizard).
+ */
+export function buildProductContext(
+  brandVoice: unknown,
+  campaignGoal?: string | null
+): string {
+  const bv = (brandVoice ?? {}) as Record<string, unknown>;
+  const lines = [
+    bv.offer ? `Offre : ${bv.offer}` : null,
+    bv.uniqueValue ? `Valeur unique : ${bv.uniqueValue}` : null,
+    bv.targetResult ? `Résultat client recherché : ${bv.targetResult}` : null,
+    Array.isArray(bv.productFeatures) && bv.productFeatures.length > 0
+      ? `Fonctionnalités clés : ${bv.productFeatures.join(", ")}`
+      : null,
+    bv.socialProof ? `Preuve sociale : ${bv.socialProof}` : null,
+    campaignGoal?.trim() ? `But précis de cette campagne : ${campaignGoal.trim()}` : null,
+  ].filter(Boolean);
+
+  return lines.length > 0 ? lines.join("\n") : "nos services";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 🎯 DISPATCHER
 // ═══════════════════════════════════════════════════════════════════════════
 

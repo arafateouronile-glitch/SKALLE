@@ -223,7 +223,8 @@ export function CampaignWizard({
         workspaceId,
         prospectId,
         template,
-        personalizationMode
+        personalizationMode,
+        campaignGoal
       );
       if (result.success && result.data) {
         previews.push(result.data);
@@ -244,6 +245,7 @@ export function CampaignWizard({
         prospectIds: [...selectedProspectIds],
         stepTemplates,
         personalizationMode,
+        goal: campaignGoal,
         autoLaunch: true, // enchaîne personnalisation + envoi en tâche de fond, sans quitter cette page
       });
 

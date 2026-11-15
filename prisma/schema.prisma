@@ -672,6 +672,11 @@ model EmailCampaign {
   // d'échec/rebond, warm-up...) — permet de distinguer une pause automatique
   // d'une pause manuelle, et d'expliquer pourquoi sans fouiller les logs.
   pausedReason        String?
+  // But de la campagne saisi dans le wizard — seul moyen de le faire
+  // survivre jusqu'au job Inngest async de personnalisation (`autoLaunch`),
+  // qui ne reçoit que campaignId. Sans lui, la personnalisation IA n'a
+  // aucune info sur l'objectif réel de l'envoi.
+  goal                String?
   workspaceId         String
   stepTemplates       Json
   personalizationMode String               @default("template")
