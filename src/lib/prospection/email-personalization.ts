@@ -19,7 +19,12 @@
 import { getClaude } from "@/lib/ai/langchain";
 import { prisma } from "@/lib/prisma";
 import crypto from "crypto";
-import { researchProspect as gatherRealSignals, type ProspectInput } from "./prospect-researcher";
+import {
+  researchProspect as gatherRealSignals,
+  type ProspectInput,
+  type ProspectResearch,
+  type LinkedInExperience,
+} from "./prospect-researcher";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 🔗 UNSUBSCRIBE LINK HELPER
@@ -89,6 +94,23 @@ export interface ResearchResult {
   socialProof: string[];
   timezone?: string;
   personalizationHook: PersonalizationHook;
+  // Signaux déjà calculés par `prospect-researcher.ts` (même appels Serper/
+  // Claude que ci-dessus, donc déjà payés) mais historiquement jetés avant
+  // d'atteindre le prompt — cf. plan "signaux déjà calculés mais jetés".
+  companyStage: string;
+  techStack: string[];
+  linkedInAbout: string | null;
+  linkedInExperiences: LinkedInExperience[];
+  jobTenure: string | null;
+  recentJobChange: boolean;
+  urgencySignal: string;
+  suggestedAngle?: ProspectResearch["suggestedAngle"];
+  /** Accroche déjà affinée par un appel Claude dédié dans
+   * `prospect-researcher.ts` (règles strictes : max 140 car., très
+   * spécifique, jamais de flatterie vide) — plus riche que le hook
+   * reconstruit ci-dessous à partir des signaux bruts. */
+  icebreakerLine: string;
+  confidence: "high" | "medium" | "low";
 }
 
 interface EmailPersonalizationInput {
@@ -170,6 +192,15 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
     interests: [],
     socialProof: [],
     personalizationHook: { source: "none" },
+    companyStage: "",
+    techStack: [],
+    linkedInAbout: null,
+    linkedInExperiences: [],
+    jobTenure: null,
+    recentJobChange: false,
+    urgencySignal: "",
+    icebreakerLine: "",
+    confidence: "low",
   };
 
   try {
@@ -191,6 +222,16 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
 
     research.companyNews = signals.recentNews;
     research.hiringSignals = signals.hiringSignals;
+    research.companyStage = signals.companyStage;
+    research.techStack = signals.techStack;
+    research.linkedInAbout = signals.linkedInAbout;
+    research.linkedInExperiences = signals.linkedInExperiences;
+    research.jobTenure = signals.jobTenure;
+    research.recentJobChange = signals.recentJobChange;
+    research.urgencySignal = signals.urgencySignal;
+    research.suggestedAngle = signals.suggestedAngle;
+    research.icebreakerLine = signals.icebreakerLine;
+    research.confidence = signals.confidence;
 
     if (signals.companyTrigger) {
       research.personalizationHook = { source: "company_trigger", trigger: signals.companyTrigger };
@@ -431,8 +472,15 @@ ${prospect.location ? `- Localisation: ${prospect.location}` : ""}
 → Signez TOUJOURS avec "${signatureName}" (votre prénom à vous, l'expéditeur) — JAMAIS avec "${firstName}" (c'est le prénom du PROSPECT, le destinataire, pas vous).
 
 **RECHERCHE:**
+${research.icebreakerLine ? `- Accroche suggérée (déjà affinée, à réutiliser ou adapter): "${research.icebreakerLine}"` : ""}
+${research.urgencySignal ? `- Signal d'urgence/timing: ${research.urgencySignal}` : ""}
 ${research.companyNews.length > 0 ? `- Actualités récentes: ${research.companyNews.join(", ")}` : ""}
 ${research.hiringSignals.length > 0 ? `- Recrutements actifs détectés: ${research.hiringSignals.join(", ")}` : ""}
+${research.companyStage ? `- Stade de l'entreprise: ${research.companyStage}` : ""}
+${research.jobTenure ? `- Ancienneté dans le poste actuel: ${research.jobTenure}${research.recentJobChange ? " (poste récent — période propice à l'adoption de nouveaux outils)" : ""}` : ""}
+${research.techStack.length > 0 ? `- Stack technique détectée: ${research.techStack.join(", ")}` : ""}
+${research.linkedInAbout ? `- Section "À propos" LinkedIn: ${research.linkedInAbout.slice(0, 300)}` : ""}
+${research.linkedInExperiences[0] ? `- Expérience précédente: ${research.linkedInExperiences[0].title} chez ${research.linkedInExperiences[0].company}` : ""}
 ${research.painPoints.length > 0 ? `- Pain points identifiés: ${research.painPoints.join(", ")}` : ""}
 ${research.interests.length > 0 ? `- Intérêts: ${research.interests.join(", ")}` : ""}
 
