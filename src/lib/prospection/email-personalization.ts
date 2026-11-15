@@ -40,6 +40,16 @@ Vous recevez cet email car vous faites partie de notre liste de prospection B2B.
 </p>`;
 }
 
+// Certains CSV importés contiennent un intitulé de dirigeant mal découpé
+// (format admin du type "(NOM Prénom) (Qualité)" tronqué), qui laisse un
+// fragment du type "nom) (Gérant" dans `jobTitle` — jamais de parenthèse
+// fermante suivie d'une ouvrante dans un intitulé de poste légitime. Sans ce
+// filtre, ce texte brut cassé part tel quel dans l'email envoyé au prospect.
+function sanitizedJobTitle(jobTitle: string | null | undefined, fallback = "dans votre secteur"): string {
+  if (jobTitle && !/\)\s*\(/.test(jobTitle)) return jobTitle;
+  return fallback;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 📊 TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -359,8 +369,8 @@ export async function generatePersonalizedEmail(
 
   // 3. Génération du contenu avec Claude
   const firstName = prospect.firstName || prospect.name.split(" ")[0];
-  const jobTitle = prospect.jobTitle || "dans votre secteur";
-  
+  const jobTitle = sanitizedJobTitle(prospect.jobTitle);
+
   // Construire l'accroche personnalisée pour l'étape 1
   const hook = research.personalizationHook;
   let hookSection = "";
@@ -613,7 +623,7 @@ async function generateSubjectVariants(
 ): Promise<string[]> {
   const firstName = prospect.firstName || prospect.name.split(" ")[0];
   const company = prospect.company;
-  const jobTitle = prospect.jobTitle || "";
+  const jobTitle = sanitizedJobTitle(prospect.jobTitle, "");
 
   // Patterns top 1% subject lines
   const patterns = [
@@ -704,7 +714,7 @@ function generateFallbackEmail(
 ): string {
   const { prospect, sequenceStep, ourOffer } = input;
   const firstName = prospect.firstName || prospect.name.split(" ")[0];
-  const jobTitle = prospect.jobTitle || "dans votre secteur";
+  const jobTitle = sanitizedJobTitle(prospect.jobTitle);
 
   const footer = unsubscribeFooter(prospect.email);
 
