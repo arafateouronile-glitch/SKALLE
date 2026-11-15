@@ -31,6 +31,10 @@ export interface PersonalizeParams {
   mode: "ai" | "template";
   sender: { name: string; email: string; company: string };
   ourOffer?: string;
+  /** `workspace.signature` — déjà configurable et utilisée pour les messages
+   * CSO (LinkedIn/email), jamais branchée ici jusqu'ici : les emails de
+   * campagne ne se signaient que d'un prénom nu, sans bloc de signature. */
+  signature?: string | null;
   /** Mémoïsation de la recherche prospect partagée entre les appels d'un même
    * cycle de personnalisation — cf. `email-personalization.ts`. */
   researchCache?: Map<string, Promise<ResearchResult>>;
@@ -49,6 +53,17 @@ export interface PersonalizedResult {
 
 export function hasAIPersonalization(): boolean {
   return !!(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY);
+}
+
+/**
+ * Ajoute le bloc de signature du workspace à la fin du contenu HTML — même
+ * convention que `cso-agent.ts` pour les messages LinkedIn/email CSO
+ * (signature en texte brut, ajoutée telle quelle plutôt que laissée à l'IA,
+ * pour garantir qu'elle ressorte exactement comme configurée).
+ */
+function appendSignature(content: string, signature?: string | null): string {
+  if (!signature?.trim()) return content;
+  return `${content}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -90,7 +105,7 @@ export function buildProductContext(
 export async function personalizeEmail(
   params: PersonalizeParams
 ): Promise<PersonalizedResult> {
-  const { prospect, stepTemplate, mode, sender, ourOffer, researchCache } = params;
+  const { prospect, stepTemplate, mode, sender, ourOffer, signature, researchCache } = params;
 
   // Mode AI : tenter la personnalisation OpenAI
   if (mode === "ai" && hasAIPersonalization()) {
@@ -123,7 +138,7 @@ export async function personalizeEmail(
 
       return {
         subject: result.subject,
-        content: result.content,
+        content: appendSignature(result.content, signature),
         personalizationScore: result.personalizationScore,
         mode: "ai",
       };
@@ -146,7 +161,7 @@ export async function personalizeEmail(
 
   return {
     subject,
-    content,
+    content: appendSignature(content, signature),
     personalizationScore: score,
     mode: "template",
   };

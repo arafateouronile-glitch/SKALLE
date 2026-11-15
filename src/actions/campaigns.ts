@@ -564,6 +564,7 @@ export async function previewPersonalization(
       mode,
       sender,
       ourOffer: buildProductContext(workspace.brandVoice, campaignGoal),
+      signature: workspace.signature,
     });
 
     return {

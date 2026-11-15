@@ -115,7 +115,7 @@ export async function personalizeCampaignCore(
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: campaign.workspaceId },
-      select: { userId: true, name: true, brandVoice: true },
+      select: { userId: true, name: true, brandVoice: true, signature: true },
     });
 
     // Récupérer la config SMTP : campagne-spécifique ou default du workspace
@@ -177,7 +177,7 @@ export async function personalizeCampaignCore(
           }
 
           try {
-            const result = await personalizeEmail({ prospect: task.prospect, stepTemplate: task.template, mode, sender, ourOffer, researchCache });
+            const result = await personalizeEmail({ prospect: task.prospect, stepTemplate: task.template, mode, sender, ourOffer, signature: workspace?.signature, researchCache });
             await prisma.sequenceStep.update({
               where: { id: task.stepId },
               data: {
