@@ -117,6 +117,7 @@ export async function personalizeEmail(
         sequenceStep: stepTemplate.stepNumber,
         ourOffer: ourOffer || "nos services",
         ourCompany: sender.company,
+        senderName: sender.name,
         researchCache,
       });
 

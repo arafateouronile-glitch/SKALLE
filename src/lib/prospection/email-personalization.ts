@@ -96,6 +96,10 @@ interface EmailPersonalizationInput {
   sequenceStep: number; // 1-7 (multi-touch)
   ourOffer: string;
   ourCompany: string;
+  /** Nom de l'expéditeur réel (ex. `smtpConfig.fromName`) — sans lui, Claude
+   * ne sait pas qui signe l'email et a tendance à reprendre par proximité le
+   * prénom du PROSPECT comme signature, inversant expéditeur/destinataire. */
+  senderName?: string;
   previousEmails?: Array<{ subject: string; sentAt: Date; opened: boolean; replied: boolean }>;
   /** Mémoïsation de la recherche par prospect, partagée entre les steps d'un
    * même cycle de personnalisation (cf. `personalizeCampaignCore`) — sans ça,
@@ -328,7 +332,8 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
 export async function generatePersonalizedEmail(
   input: EmailPersonalizationInput
 ): Promise<PersonalizedEmail> {
-  const { prospect, sequenceStep, ourOffer, ourCompany, previousEmails = [], researchCache } = input;
+  const { prospect, sequenceStep, ourOffer, ourCompany, senderName, previousEmails = [], researchCache } = input;
+  const signatureName = senderName?.trim() || "Notre équipe";
 
   // 1. Recherche approfondie du prospect (mémoïsée par prospect si un cache est fourni)
   const research = await getCachedResearch(prospect, researchCache);
@@ -420,8 +425,10 @@ ${prospect.location ? `- Localisation: ${prospect.location}` : ""}
 
 **CONTEXTE PRODUIT (OBLIGATOIRE — ce que NOUS vendons, à respecter sur TOUTES les étapes, pas seulement la dernière) :**
 - Notre entreprise: ${ourCompany}
+- Votre prénom (VOUS, l'expéditeur — PAS le prospect) : ${signatureName}
 - ${ourOffer}
 → Chaque message doit parler de CE produit précis, jamais d'un pitch générique de prospection/vente sans rapport.
+→ Signez TOUJOURS avec "${signatureName}" (votre prénom à vous, l'expéditeur) — JAMAIS avec "${firstName}" (c'est le prénom du PROSPECT, le destinataire, pas vous).
 
 **RECHERCHE:**
 ${research.companyNews.length > 0 ? `- Actualités récentes: ${research.companyNews.join(", ")}` : ""}
@@ -476,6 +483,7 @@ ${sequenceStep === 1 ? `
 ❌ Lien trop tôt dans la séquence
 ❌ Message trop long
 ❌ Multiple CTAs
+❌ Signer avec "${firstName}" (le prénom du PROSPECT) — l'email part en VOTRE nom à vous, signez "${signatureName}"
 
 ${previousEmails.length > 0 ? `
 **HISTORIQUE:**
