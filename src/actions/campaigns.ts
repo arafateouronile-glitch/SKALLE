@@ -92,6 +92,12 @@ export async function saveSmtpConfig(
       return { success: false, error: "Mot de passe requis pour un nouveau compte" };
     }
 
+    // Calculé une seule fois en amont : les objets `create`/`update` d'un
+    // `upsert` Prisma sont TOUS LES DEUX construits en JS avant l'appel,
+    // même si un seul chemin s'exécute réellement — appeler `encrypt(undefined)`
+    // directement dans `create` plantait donc aussi en édition (chemin update).
+    const encryptedPassword = parsed.data.password ? encrypt(parsed.data.password) : undefined;
+
     const result = await prisma.smtpConfig.upsert({
       where: {
         workspaceId_fromEmail: {
@@ -105,7 +111,9 @@ export async function saveSmtpConfig(
         port: parsed.data.port,
         secure: parsed.data.secure,
         username: parsed.data.username,
-        password: encrypt(parsed.data.password!),
+        // Garanti défini ici : `existing` est faux (sinon on serait dans le
+        // chemin `update`), donc le garde-fou ci-dessus a déjà validé sa présence.
+        password: encryptedPassword!,
         fromEmail: parsed.data.fromEmail,
         fromName: parsed.data.fromName,
         provider: parsed.data.provider,
@@ -123,7 +131,7 @@ export async function saveSmtpConfig(
         secure: parsed.data.secure,
         username: parsed.data.username,
         // Mot de passe vide = conserver l'existant (cf. commentaire du schéma).
-        ...(parsed.data.password ? { password: encrypt(parsed.data.password) } : {}),
+        ...(encryptedPassword ? { password: encryptedPassword } : {}),
         fromName: parsed.data.fromName,
         provider: parsed.data.provider,
         label: parsed.data.label,
