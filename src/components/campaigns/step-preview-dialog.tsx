@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import DOMPurify from "dompurify";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -53,18 +53,23 @@ export function StepPreviewDialog({
   // un contentEditable piloté par React à chaque frappe fait sauter le
   // curseur en fin de texte à chaque re-render. On ne lit le DOM qu'au
   // moment d'enregistrer ou d'insérer la signature.
-  const contentRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
-  // Réinitialise à chaque ouverture (l'étape sous-jacente peut changer entre
-  // deux ouvertures du dialog sans que le composant soit démonté).
-  useEffect(() => {
-    if (open) {
-      setSubject(step.subject || "");
-      if (contentRef.current) {
-        contentRef.current.innerHTML = DOMPurify.sanitize(step.content);
+  // Ref CALLBACK plutôt que `useRef` + `useEffect([open, step])` : un effet
+  // ne se redéclenche que si `open`/`step` changent, pas si le nœud DOM est
+  // recréé pour une autre raison (remount React, ex. double-montage de
+  // Strict Mode en dev) — dans ce cas le nouveau nœud restait vide puisque
+  // l'effet ne se relançait pas. Le callback, lui, s'exécute à chaque
+  // attachement réel du nœud, donc toujours fiable.
+  const attachContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef.current = node;
+      if (node) {
+        node.innerHTML = DOMPurify.sanitize(step.content);
       }
-    }
-  }, [open, step]);
+    },
+    [step.content]
+  );
 
   const handleInsertSignature = () => {
     if (!signature || !contentRef.current) return;
@@ -142,7 +147,7 @@ export function StepPreviewDialog({
               {/* Affiche/édite le rendu réel (pas les balises HTML brutes) —
                   contentEditable plutôt qu'un textarea sur la chaîne HTML. */}
               <div
-                ref={contentRef}
+                ref={attachContentRef}
                 contentEditable
                 suppressContentEditableWarning
                 className="bg-gray-100 border border-gray-300 rounded-md text-sm min-h-[200px] p-3 prose prose-sm max-w-none focus:outline-none focus:ring-2 focus:ring-purple-500"
