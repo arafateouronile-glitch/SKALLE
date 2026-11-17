@@ -294,6 +294,50 @@ export async function pauseSequence(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 🗑️ REMOVE FROM CAMPAIGN — retire un prospect d'une campagne (soft)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Distinct de `pauseSequence` : marque `removedAt` en plus de `isActive`,
+ * pour rester vrai même après une pause/relance globale de la campagne
+ * (`pauseCampaign`/`launchCampaignCore` ne touchent que `isActive`, sur
+ * toutes les séquences de la campagne — sans `removedAt`, un prospect
+ * retiré individuellement redeviendrait actif au prochain relancement).
+ */
+export async function removeProspectFromCampaign(
+  sequenceId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const session = await requireAuth();
+
+    const workspace = await prisma.workspace.findFirst({
+      where: { userId: session.user!.id! },
+      select: { id: true },
+    });
+    if (!workspace) {
+      return { success: false, error: "Workspace non trouvé" };
+    }
+    const sequence = await prisma.outreachSequence.findFirst({
+      where: { id: sequenceId, workspaceId: workspace.id },
+    });
+
+    if (!sequence) {
+      return { success: false, error: "Séquence non trouvée" };
+    }
+
+    await prisma.outreachSequence.update({
+      where: { id: sequenceId },
+      data: { isActive: false, removedAt: new Date() },
+    });
+
+    return { success: true };
+  } catch (error) {
+    console.error("Remove prospect from campaign error:", error);
+    return { success: false, error: String(error) };
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 📋 CLONE SEQUENCE — dupliquer vers un ou plusieurs prospects
 // ═══════════════════════════════════════════════════════════════════════════
 

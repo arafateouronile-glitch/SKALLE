@@ -388,6 +388,12 @@ model OutreachSequence {
   prospectId  String
   name        String
   isActive    Boolean              @default(true)
+  // Distingue "retiré individuellement de la campagne" (ce champ) d'une
+  // pause globale de campagne ou du bounce-guard (qui ne touchent que
+  // `isActive`, sur TOUTES les séquences) — sans lui, les deux cas étaient
+  // indiscernables côté UI, et relancer la campagne réactivait par erreur
+  // un prospect pourtant explicitement retiré (cf. `launchCampaignCore`).
+  removedAt   DateTime?
   workspaceId String
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt

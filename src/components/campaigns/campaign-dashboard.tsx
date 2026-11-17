@@ -34,7 +34,7 @@ import {
   launchCampaign,
   pauseCampaign,
 } from "@/actions/campaigns";
-import { pauseSequence } from "@/actions/sequences";
+import { removeProspectFromCampaign } from "@/actions/sequences";
 import { toast } from "sonner";
 
 interface CampaignDashboardProps {
@@ -182,7 +182,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
     }
     setRemovingId(seq.id);
     try {
-      const result = await pauseSequence(seq.id);
+      const result = await removeProspectFromCampaign(seq.id);
       if (result.success) {
         toast.success("Prospect retiré de la campagne");
         if (expandedId) {
@@ -438,7 +438,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                               </div>
                             );
                           })}
-                          {seq.isActive ? (
+                          {!seq.removedAt ? (
                             <Button
                               variant="ghost"
                               size="sm"

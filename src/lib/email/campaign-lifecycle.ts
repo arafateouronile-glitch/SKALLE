@@ -259,9 +259,11 @@ export async function launchCampaignCore(
       data: { status: "PENDING", error: null },
     });
 
-    // Activer les séquences et passer en SENDING
+    // Activer les séquences et passer en SENDING — sauf celles retirées
+    // individuellement (`removedAt`), qu'un simple relancement de la
+    // campagne ne doit pas réactiver.
     await prisma.outreachSequence.updateMany({
-      where: { campaignId },
+      where: { campaignId, removedAt: null },
       data: { isActive: true },
     });
 
