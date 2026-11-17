@@ -169,8 +169,15 @@ export const launchCampaignFn = inngest.createFunction(
         : warmupOnlyRemaining ?? dailyLimitRemaining;
     const anyDailyCapActive = warmup.warmupActive || dailyLimitRemaining !== null;
 
+    // Prospects avec email d'abord — tri stable, préserve l'ordre relatif.
+    // Sans lui, un prospect sans email intercalé consomme un créneau
+    // d'envoi/rate-limit sans jamais aboutir (cf. skip silencieux ci-dessous).
+    const sortedSequences = [...campaign.sequences].sort(
+      (a, b) => (b.prospect.email ? 1 : 0) - (a.prospect.email ? 1 : 0)
+    );
+
     // Envoyer les premiers emails un par un avec rate limiting
-    for (const sequence of campaign.sequences) {
+    for (const sequence of sortedSequences) {
       // Respecter la limite journalière restante (warm-up et/ou dailyLimit statique)
       if (anyDailyCapActive && warmupRemainingSlots !== null && sent >= warmupRemainingSlots) {
         break;

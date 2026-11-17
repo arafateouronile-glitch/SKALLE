@@ -34,6 +34,7 @@ import {
   launchCampaign,
   pauseCampaign,
 } from "@/actions/campaigns";
+import { pauseSequence } from "@/actions/sequences";
 import { toast } from "sonner";
 
 interface CampaignDashboardProps {
@@ -87,6 +88,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   useEffect(() => {
     loadCampaigns();
@@ -168,6 +170,32 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
       toast.error("Erreur");
     } finally {
       setActionLoading(null);
+    }
+  };
+
+  const handleRemoveProspect = async (seq: {
+    id: string;
+    prospect?: { name?: string };
+  }) => {
+    if (!confirm(`Retirer ${seq.prospect?.name || "ce prospect"} de cette campagne ?`)) {
+      return;
+    }
+    setRemovingId(seq.id);
+    try {
+      const result = await pauseSequence(seq.id);
+      if (result.success) {
+        toast.success("Prospect retiré de la campagne");
+        if (expandedId) {
+          const detail = await getCampaignDetail(expandedId);
+          if (detail.success && detail.data) setExpandedDetail(detail.data);
+        }
+      } else {
+        toast.error(result.error || "Erreur");
+      }
+    } catch {
+      toast.error("Erreur");
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -410,6 +438,25 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                               </div>
                             );
                           })}
+                          {seq.isActive ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-red-500 hover:text-red-600 hover:bg-red-500/10 h-7 px-2"
+                              disabled={removingId === seq.id}
+                              onClick={() => handleRemoveProspect(seq)}
+                            >
+                              {removingId === seq.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                "Retirer"
+                              )}
+                            </Button>
+                          ) : (
+                            <Badge className="bg-gray-400/20 text-gray-500 border-gray-500/30 text-xs">
+                              Retiré
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     ))}

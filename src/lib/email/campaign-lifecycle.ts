@@ -148,6 +148,12 @@ export async function personalizeCampaignCore(
       }
     }
 
+    // Prospects avec email d'abord — tri stable (préserve l'ordre relatif),
+    // sans lui les prospects sans email (qui échoueront silencieusement à
+    // l'envoi) consomment des crédits/temps de personnalisation IA avant ceux
+    // réellement exploitables.
+    tasks.sort((a, b) => (b.prospect.email ? 1 : 0) - (a.prospect.email ? 1 : 0));
+
     let personalized = 0;
     let creditsExhausted = false;
 
