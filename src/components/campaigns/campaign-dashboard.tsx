@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Calendar,
 } from "lucide-react";
 import {
   getCampaigns,
@@ -33,9 +34,11 @@ import {
   personalizeCampaign,
   launchCampaign,
   pauseCampaign,
+  cancelScheduledLaunch,
 } from "@/actions/campaigns";
 import { removeProspectFromCampaign } from "@/actions/sequences";
 import { toast } from "sonner";
+import { ScheduleLaunchDialog } from "./schedule-launch-dialog";
 
 interface CampaignDashboardProps {
   workspaceId: string;
@@ -89,6 +92,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
   const [expandedDetail, setExpandedDetail] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [scheduleDialogCampaignId, setScheduleDialogCampaignId] = useState<string | null>(null);
 
   useEffect(() => {
     loadCampaigns();
@@ -162,6 +166,23 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
       const result = await pauseCampaign(campaignId);
       if (result.success) {
         toast.success("Campagne mise en pause");
+        loadCampaigns();
+      } else {
+        toast.error(result.error || "Erreur");
+      }
+    } catch {
+      toast.error("Erreur");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleCancelSchedule = async (campaignId: string) => {
+    setActionLoading(campaignId);
+    try {
+      const result = await cancelScheduledLaunch(campaignId);
+      if (result.success) {
+        toast.success("Programmation annulée");
         loadCampaigns();
       } else {
         toast.error(result.error || "Erreur");
@@ -310,6 +331,16 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                       {campaign.pausedReason}
                     </p>
                   )}
+                  {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date() && (
+                    <p className="mt-1.5 flex items-center gap-1 text-xs text-indigo-600">
+                      <Calendar className="h-3 w-3" />
+                      Programmée pour le{" "}
+                      {new Date(campaign.scheduledAt).toLocaleString("fr-FR", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -331,19 +362,44 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                     </Button>
                   )}
                   {(campaign.status === "READY" || campaign.status === "PAUSED") && (
-                    <Button
-                      size="sm"
-                      className="bg-green-600 hover:bg-green-700 text-xs"
-                      onClick={() => handleLaunch(campaign.id)}
-                      disabled={actionLoading === campaign.id}
-                    >
-                      {actionLoading === campaign.id ? (
-                        <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                    <>
+                      <Button
+                        size="sm"
+                        className="bg-green-600 hover:bg-green-700 text-xs"
+                        onClick={() => handleLaunch(campaign.id)}
+                        disabled={actionLoading === campaign.id}
+                      >
+                        {actionLoading === campaign.id ? (
+                          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                        ) : (
+                          <Play className="h-3 w-3 mr-1" />
+                        )}
+                        {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date()
+                          ? "Lancer maintenant"
+                          : "Lancer"}
+                      </Button>
+                      {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date() ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-gray-300 text-xs"
+                          onClick={() => handleCancelSchedule(campaign.id)}
+                          disabled={actionLoading === campaign.id}
+                        >
+                          Annuler la programmation
+                        </Button>
                       ) : (
-                        <Play className="h-3 w-3 mr-1" />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-gray-300 text-xs"
+                          onClick={() => setScheduleDialogCampaignId(campaign.id)}
+                        >
+                          <Calendar className="h-3 w-3 mr-1" />
+                          Programmer
+                        </Button>
                       )}
-                      Lancer
-                    </Button>
+                    </>
                   )}
                   {campaign.status === "SENDING" && (
                     <Button
@@ -467,6 +523,15 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
           </Card>
         );
       })}
+
+      {scheduleDialogCampaignId && (
+        <ScheduleLaunchDialog
+          campaignId={scheduleDialogCampaignId}
+          open={!!scheduleDialogCampaignId}
+          onOpenChange={(v) => !v && setScheduleDialogCampaignId(null)}
+          onScheduled={loadCampaigns}
+        />
+      )}
     </div>
   );
 }

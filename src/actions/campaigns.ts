@@ -8,7 +8,12 @@
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { verifySmtpConnection, SMTP_PRESETS } from "@/lib/email/smtp-transport";
+import {
+  verifySmtpConnection,
+  SMTP_PRESETS,
+  createSmtpTransporter,
+  sendEmailViaSMTP,
+} from "@/lib/email/smtp-transport";
 import { encrypt, decryptIfNeeded } from "@/lib/encryption";
 import { personalizeEmail, hasAIPersonalization, buildProductContext } from "@/lib/email/personalize-email";
 import { useCredits } from "@/lib/credits";
@@ -192,7 +197,7 @@ export async function testSmtpConnection(
 
 export async function getSmtpConfigs(
   workspaceId: string
-): Promise<{ success: boolean; data?: any[]; error?: string }> {
+): Promise<{ success: boolean; data?: any[]; error?: string; userEmail?: string | null }> {
   try {
     const session = await requireAuth();
     await requireWorkspace(workspaceId, session.user!.id!);
@@ -208,6 +213,9 @@ export async function getSmtpConfigs(
         ...config,
         password: "••••••••",
       })),
+      // Pré-remplit le destinataire d'un email de test (cf. CampaignWizard)
+      // sans round-trip supplémentaire.
+      userEmail: session.user!.email ?? null,
     };
   } catch (error) {
     return { success: false, error: String(error) };
@@ -402,6 +410,7 @@ export async function createCampaign(
             subject: template.subject,
             content: template.content,
             delayDays: template.delayDays,
+            delayMinutes: template.delayMinutes ?? null,
             status: "PENDING",
           },
         });
@@ -537,6 +546,93 @@ export async function pauseCampaign(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// ⏰ SCHEDULED LAUNCH — lancement différé à une date/heure choisie
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Programme un lancement futur via `step.sleepUntil` (voir
+ * `scheduled-campaign-launch.ts`) plutôt qu'un simple `ts:` différé sur
+ * l'event — nécessaire pour pouvoir annuler/reprogrammer avant déclenchement
+ * (`cancelScheduledLaunch`, ou reprogrammation ci-dessous).
+ */
+/**
+ * `EmailCampaign` n'a pas de relation `workspace` déclarée (seulement le
+ * scalaire `workspaceId`) — vérifie l'ownership en deux requêtes plutôt
+ * qu'un filtre imbriqué inexistant.
+ */
+async function findOwnedCampaign(campaignId: string, userId: string) {
+  const campaign = await prisma.emailCampaign.findUnique({ where: { id: campaignId } });
+  if (!campaign) return null;
+  const workspace = await prisma.workspace.findFirst({
+    where: { id: campaign.workspaceId, userId },
+    select: { id: true },
+  });
+  return workspace ? campaign : null;
+}
+
+export async function scheduleCampaignLaunch(
+  campaignId: string,
+  scheduledAtIso: string
+): Promise<{ success: boolean; error?: string; scheduledAt?: string }> {
+  try {
+    const session = await requireAuth();
+
+    const campaign = await findOwnedCampaign(campaignId, session.user!.id!);
+    if (!campaign) {
+      return { success: false, error: "Campagne non trouvée" };
+    }
+
+    if (campaign.status !== "READY" && campaign.status !== "PAUSED") {
+      return { success: false, error: `Campagne en statut ${campaign.status}, ne peut pas être programmée` };
+    }
+
+    const scheduledAt = new Date(scheduledAtIso);
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now() + 60_000) {
+      return { success: false, error: "La date programmée doit être dans le futur" };
+    }
+
+    const { inngest } = await import("@/inngest/client");
+
+    // Reprogrammation : annule le run en sommeil précédent avant d'en poser un nouveau.
+    if (campaign.scheduledAt) {
+      await inngest.send({ name: "campaign/launch.cancelled", data: { campaignId } }).catch(() => {});
+    }
+
+    await prisma.emailCampaign.update({ where: { id: campaignId }, data: { scheduledAt } });
+
+    await inngest.send({
+      name: "campaign/launch.scheduled",
+      data: { campaignId, scheduledAt: scheduledAt.toISOString() },
+    });
+
+    return { success: true, scheduledAt: scheduledAt.toISOString() };
+  } catch (error) {
+    return { success: false, error: String(error) };
+  }
+}
+
+export async function cancelScheduledLaunch(
+  campaignId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const session = await requireAuth();
+    const campaign = await findOwnedCampaign(campaignId, session.user!.id!);
+    if (!campaign) {
+      return { success: false, error: "Campagne non trouvée" };
+    }
+
+    await prisma.emailCampaign.update({ where: { id: campaignId }, data: { scheduledAt: null } });
+
+    const { inngest } = await import("@/inngest/client");
+    await inngest.send({ name: "campaign/launch.cancelled", data: { campaignId } });
+
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: String(error) };
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 👁️ PREVIEW
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -593,6 +689,69 @@ export async function previewPersonalization(
       success: true,
       data: { subject: result.subject, content: result.content, score: result.personalizationScore },
     };
+  } catch (error) {
+    return { success: false, error: String(error) };
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ✉️ TEST SEND
+// ═══════════════════════════════════════════════════════════════════════════
+
+const sendTestEmailSchema = z.object({
+  to: z.string().email("Adresse email invalide"),
+  subject: z.string().min(1, "Objet requis"),
+  content: z.string().min(1, "Contenu requis"),
+});
+
+/**
+ * Envoie un email de test avec un contenu déjà personnalisé — pensé pour
+ * être appelé avec le subject/content déjà calculés par
+ * `previewPersonalization` côté client (`previewData` dans CampaignWizard),
+ * pas pour relancer une personnalisation IA (pas de 2e débit de crédit).
+ * SMTP : même résolution que `previewPersonalization` (isDefault du
+ * workspace) — à ce stade du wizard la campagne n'existe pas encore, donc
+ * pas de notion de smtpConfigId de campagne.
+ */
+export async function sendTestCampaignEmail(
+  workspaceId: string,
+  params: { to: string; subject: string; content: string }
+): Promise<{ success: boolean; error?: string; messageId?: string }> {
+  try {
+    const session = await requireAuth();
+    await requireWorkspace(workspaceId, session.user!.id!);
+
+    const parsed = sendTestEmailSchema.safeParse(params);
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues[0]?.message || "Paramètres invalides" };
+    }
+
+    const smtpConfig = await prisma.smtpConfig.findFirst({
+      where: { workspaceId, isDefault: true },
+    });
+
+    if (!smtpConfig) {
+      return { success: false, error: "Aucune configuration SMTP par défaut pour ce workspace." };
+    }
+
+    const transporter = createSmtpTransporter({
+      host: smtpConfig.host,
+      port: smtpConfig.port,
+      secure: smtpConfig.secure,
+      username: smtpConfig.username,
+      password: decryptIfNeeded(smtpConfig.password),
+    });
+
+    const result = await sendEmailViaSMTP(transporter, {
+      from: smtpConfig.fromEmail,
+      fromName: smtpConfig.fromName,
+      to: parsed.data.to,
+      subject: `[Test] ${parsed.data.subject}`,
+      html: parsed.data.content,
+    });
+
+    transporter.close();
+    return result;
   } catch (error) {
     return { success: false, error: String(error) };
   }

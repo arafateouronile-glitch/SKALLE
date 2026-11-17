@@ -323,7 +323,7 @@ export const scheduleNextCampaignSteps = inngest.createFunction(
     name: "Schedule Campaign Follow-up Steps",
     concurrency: { limit: 1, scope: "account", key: "\"campaign-schedule-next-steps\"" },
   },
-  { cron: "*/30 * * * *" }, // Toutes les 30 minutes
+  { cron: "*/5 * * * *" }, // Toutes les 5 minutes — assez fin pour un delayMinutes court (ex: 15 min)
   async ({ step }) => {
     // Trouver les steps de suivi dont le delai est ecoule
     const pendingFollowups = await step.run("find-followups", async () => {
@@ -367,7 +367,12 @@ export const scheduleNextCampaignSteps = inngest.createFunction(
           return false; // Sera SKIPPED plus bas
         }
 
-        const delayMs = s.delayDays * 24 * 60 * 60 * 1000;
+        // delayMinutes (optionnel) prime sur delayDays — cf. commentaire du
+        // champ dans schema.prisma, réservé au chemin campagne email.
+        const delayMs =
+          s.delayMinutes != null
+            ? s.delayMinutes * 60 * 1000
+            : s.delayDays * 24 * 60 * 60 * 1000;
         const readyAt = new Date(previousStep.sentAt.getTime() + delayMs);
         return now >= readyAt;
       });

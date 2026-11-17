@@ -9,6 +9,7 @@ import {
   launchCampaignFn,
   scheduleNextCampaignSteps,
 } from "./functions/campaign-sender";
+import { scheduledCampaignLaunch } from "./functions/scheduled-campaign-launch";
 import { checkRepliesForAllWorkspaces } from "./functions/reply-checker";
 import {
   pollMetaEngagement,
@@ -71,6 +72,7 @@ export const functions = [
   retryFailedSteps,
   launchCampaignFn,
   scheduleNextCampaignSteps,
+  scheduledCampaignLaunch,
   checkRepliesForAllWorkspaces,
   // Meta Social Prospector
   pollMetaEngagement,

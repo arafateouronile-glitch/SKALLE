@@ -419,6 +419,13 @@ model SequenceStep {
   subject        String?
   content        String
   delayDays      Int                @default(3)
+  // Surcharge optionnelle, campagne email uniquement (scheduleNextCampaignSteps,
+  // campaign-sender.ts) — quand définie, remplace delayDays*24h dans le calcul
+  // d'éligibilité du follow-up. Ne touche jamais delayDays ni les autres
+  // call sites qui font du jour-math dessus pour le chemin CSO/LinkedIn
+  // (sequence-sender.ts, actions/sequences.ts) — colonne partagée entre les
+  // deux systèmes.
+  delayMinutes   Int?
   status         SequenceStepStatus @default(PENDING)
   sentAt         DateTime?
   deliveredAt    DateTime?
@@ -678,6 +685,12 @@ model EmailCampaign {
   // d'échec/rebond, warm-up...) — permet de distinguer une pause automatique
   // d'une pause manuelle, et d'expliquer pourquoi sans fouiller les logs.
   pausedReason        String?
+  // Lancement différé (step.sleepUntil, scheduled-campaign-launch.ts) — non-null
+  // tant que la campagne attend son heure de départ programmée. `status` reste
+  // READY/PAUSED pendant l'attente (pas de nouvelle valeur d'enum) : l'état
+  // "Programmée" se déduit de scheduledAt != null && scheduledAt > now. Remis
+  // à null dès que le lancement part (automatique ou "Lancer maintenant").
+  scheduledAt         DateTime?
   // But de la campagne saisi dans le wizard — seul moyen de le faire
   // survivre jusqu'au job Inngest async de personnalisation (`autoLaunch`),
   // qui ne reçoit que campaignId. Sans lui, la personnalisation IA n'a

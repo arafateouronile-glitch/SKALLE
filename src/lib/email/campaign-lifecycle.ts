@@ -269,12 +269,18 @@ export async function launchCampaignCore(
 
     await prisma.emailCampaign.update({
       where: { id: campaignId },
-      data: { status: "SENDING" },
+      data: { status: "SENDING", scheduledAt: null },
     });
 
     // Déclencher l'envoi via Inngest
     try {
       const { inngest } = await import("@/inngest/client");
+      // Lancement manuel/auto d'une campagne qui attendait son heure
+      // programmée : annule le run en sommeil (step.sleepUntil) pour éviter
+      // un double lancement si l'heure programmée arrive après coup.
+      if (campaign.scheduledAt) {
+        await inngest.send({ name: "campaign/launch.cancelled", data: { campaignId } }).catch(() => {});
+      }
       await inngest.send({
         name: "campaign/launch",
         data: { campaignId },
