@@ -189,6 +189,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
   const [provider, setProvider] = useState("gmail");
   const [showImap, setShowImap] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });
+  const [editingConfigId, setEditingConfigId] = useState<string | null>(null);
   const [editingLimitId, setEditingLimitId] = useState<string | null>(null);
   const [editingLimitValue, setEditingLimitValue] = useState<number | "">("");
   const [isSavingLimit, setIsSavingLimit] = useState(false);
@@ -227,7 +228,9 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
   };
 
   const handleSave = async () => {
-    if (!form.username || !form.password || !form.fromEmail || !form.fromName) {
+    // Mot de passe requis seulement à la création — en édition, vide =
+    // conserver le mot de passe chiffré existant (jamais renvoyé au client).
+    if (!form.username || !form.fromEmail || !form.fromName || (!editingConfigId && !form.password)) {
       toast.error("Tous les champs obligatoires sont requis");
       return;
     }
@@ -240,7 +243,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
         port: form.port,
         secure: form.secure,
         username: form.username,
-        password: form.password,
+        password: form.password || undefined,
         fromEmail: form.fromEmail,
         fromName: form.fromName,
         provider,
@@ -250,11 +253,8 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
         dailyLimit: form.dailyLimit === "" ? undefined : form.dailyLimit,
       });
       if (result.success) {
-        toast.success("Compte email ajouté");
-        setShowAddDialog(false);
-        setForm({ ...emptyForm });
-        setProvider("gmail");
-        setShowImap(false);
+        toast.success(editingConfigId ? "Compte email modifié" : "Compte email ajouté");
+        closeDialog();
         await loadConfigs();
       } else {
         toast.error(result.error || "Erreur");
@@ -264,6 +264,43 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const closeDialog = () => {
+    setShowAddDialog(false);
+    setEditingConfigId(null);
+    setForm({ ...emptyForm });
+    setProvider("gmail");
+    setShowImap(false);
+  };
+
+  const handleOpenAdd = () => {
+    setEditingConfigId(null);
+    setForm({ ...emptyForm });
+    setProvider("gmail");
+    setShowImap(false);
+    setShowAddDialog(true);
+  };
+
+  const handleEdit = (cfg: SmtpConfig) => {
+    setEditingConfigId(cfg.id);
+    setProvider(PRESETS[cfg.provider] ? cfg.provider : "custom");
+    setForm({
+      label: cfg.label || "",
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      username: cfg.username,
+      password: "",
+      fromEmail: cfg.fromEmail,
+      fromName: cfg.fromName,
+      imapHost: cfg.imapHost || "",
+      imapPort: cfg.imapPort || 993,
+      imapSecure: cfg.imapSecure ?? true,
+      dailyLimit: cfg.dailyLimit,
+    });
+    setShowImap(!!cfg.imapHost);
+    setShowAddDialog(true);
   };
 
   const handleSaveLimit = async (configId: string) => {
@@ -355,7 +392,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
           </p>
         </div>
         <Button
-          onClick={() => setShowAddDialog(true)}
+          onClick={handleOpenAdd}
           className="bg-purple-600 hover:bg-purple-700"
         >
           <Plus className="h-4 w-4 mr-2" />
@@ -372,7 +409,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
               Aucun compte SMTP configuré
             </p>
             <Button
-              onClick={() => setShowAddDialog(true)}
+              onClick={handleOpenAdd}
               className="bg-purple-600 hover:bg-purple-700"
             >
               <Plus className="h-4 w-4 mr-2" />
@@ -492,6 +529,15 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
                     )}
                     Tester
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-gray-300 text-xs"
+                    onClick={() => handleEdit(cfg)}
+                  >
+                    <Pencil className="h-3 w-3 mr-1" />
+                    Modifier
+                  </Button>
                   {!cfg.isDefault && (
                     <Button
                       size="sm"
@@ -524,13 +570,17 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
         </div>
       )}
 
-      {/* Add SMTP Dialog */}
-      <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+      {/* Add/Edit SMTP Dialog */}
+      <Dialog open={showAddDialog} onOpenChange={(open) => (open ? setShowAddDialog(true) : closeDialog())}>
         <DialogContent className="bg-white border-gray-200 max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-gray-900">Ajouter un compte email</DialogTitle>
+            <DialogTitle className="text-gray-900">
+              {editingConfigId ? "Modifier le compte email" : "Ajouter un compte email"}
+            </DialogTitle>
             <DialogDescription className="text-gray-500">
-              Configurez un nouveau compte SMTP pour vos campagnes
+              {editingConfigId
+                ? "Mettez à jour les paramètres SMTP de ce compte"
+                : "Configurez un nouveau compte SMTP pour vos campagnes"}
             </DialogDescription>
           </DialogHeader>
 
@@ -606,7 +656,9 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
                   type="password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder="Mot de passe d'application"
+                  placeholder={
+                    editingConfigId ? "Laisser vide pour conserver l'actuel" : "Mot de passe d'application"
+                  }
                   className="bg-gray-100 border-gray-300"
                 />
               </div>
@@ -621,7 +673,13 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
                   onChange={(e) => setForm({ ...form, fromEmail: e.target.value })}
                   placeholder="votre@email.com"
                   className="bg-gray-100 border-gray-300"
+                  disabled={!!editingConfigId}
                 />
+                {editingConfigId && (
+                  <p className="text-xs text-gray-9000">
+                    Non modifiable — supprimez le compte pour en recréer un avec un autre email
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label>Nom expéditeur</Label>
@@ -693,7 +751,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
           <DialogFooter>
             <Button
               variant="outline"
-              onClick={() => setShowAddDialog(false)}
+              onClick={closeDialog}
               className="border-gray-300 text-gray-700"
             >
               Annuler
@@ -704,7 +762,7 @@ export function SmtpConfigForm({ workspaceId }: SmtpConfigFormProps) {
               className="bg-purple-600 hover:bg-purple-700"
             >
               {isSaving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              Ajouter
+              {editingConfigId ? "Enregistrer" : "Ajouter"}
             </Button>
           </DialogFooter>
         </DialogContent>

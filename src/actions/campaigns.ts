@@ -48,7 +48,10 @@ const smtpConfigSchema = z.object({
   port: z.number().min(1).max(65535),
   secure: z.boolean(),
   username: z.string().min(1),
-  password: z.string().min(1),
+  // Optionnel : en édition, vide = conserver le mot de passe chiffré existant
+  // (jamais renvoyé au client) — requis uniquement à la création, vérifié
+  // plus bas une fois qu'on sait si la config existe déjà.
+  password: z.string().optional(),
   fromEmail: z.string().email(),
   fromName: z.string().min(1),
   provider: z.string().default("custom"),
@@ -80,6 +83,15 @@ export async function saveSmtpConfig(
       where: { workspaceId },
     });
 
+    const existing = await prisma.smtpConfig.findUnique({
+      where: { workspaceId_fromEmail: { workspaceId, fromEmail: parsed.data.fromEmail } },
+      select: { id: true },
+    });
+
+    if (!existing && !parsed.data.password) {
+      return { success: false, error: "Mot de passe requis pour un nouveau compte" };
+    }
+
     const result = await prisma.smtpConfig.upsert({
       where: {
         workspaceId_fromEmail: {
@@ -93,7 +105,7 @@ export async function saveSmtpConfig(
         port: parsed.data.port,
         secure: parsed.data.secure,
         username: parsed.data.username,
-        password: encrypt(parsed.data.password),
+        password: encrypt(parsed.data.password!),
         fromEmail: parsed.data.fromEmail,
         fromName: parsed.data.fromName,
         provider: parsed.data.provider,
@@ -110,7 +122,8 @@ export async function saveSmtpConfig(
         port: parsed.data.port,
         secure: parsed.data.secure,
         username: parsed.data.username,
-        password: encrypt(parsed.data.password),
+        // Mot de passe vide = conserver l'existant (cf. commentaire du schéma).
+        ...(parsed.data.password ? { password: encrypt(parsed.data.password) } : {}),
         fromName: parsed.data.fromName,
         provider: parsed.data.provider,
         label: parsed.data.label,
