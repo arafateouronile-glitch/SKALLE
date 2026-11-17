@@ -94,3 +94,18 @@ export async function getWorkspaceBrandType(
   });
   return ws?.brandType ?? null;
 }
+
+export async function getWorkspaceSignature(
+  workspaceId: string
+): Promise<{ success: boolean; signature?: string | null; error?: string }> {
+  const session = await auth();
+  if (!session?.user?.id) return { success: false, error: "Non autorisé" };
+
+  const ws = await prisma.workspace.findFirst({
+    where: { id: workspaceId, userId: session.user.id },
+    select: { signature: true },
+  });
+  if (!ws) return { success: false, error: "Workspace non trouvé" };
+
+  return { success: true, signature: ws.signature };
+}

@@ -37,8 +37,10 @@ import {
   cancelScheduledLaunch,
 } from "@/actions/campaigns";
 import { removeProspectFromCampaign } from "@/actions/sequences";
+import { getWorkspaceSignature } from "@/actions/workspace";
 import { toast } from "sonner";
 import { ScheduleLaunchDialog } from "./schedule-launch-dialog";
+import { StepPreviewDialog } from "./step-preview-dialog";
 
 interface CampaignDashboardProps {
   workspaceId: string;
@@ -93,9 +95,24 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [scheduleDialogCampaignId, setScheduleDialogCampaignId] = useState<string | null>(null);
+  const [workspaceSignature, setWorkspaceSignature] = useState<string | null>(null);
+  const [editingStep, setEditingStep] = useState<{
+    seq: { prospect?: { name?: string | null } };
+    step: {
+      id: string;
+      stepNumber: number;
+      subject: string | null;
+      content: string;
+      status: string;
+      error?: string | null;
+    };
+  } | null>(null);
 
   useEffect(() => {
     loadCampaigns();
+    getWorkspaceSignature(workspaceId).then((result) => {
+      if (result.success) setWorkspaceSignature(result.signature ?? null);
+    });
   }, []);
 
   const loadCampaigns = async () => {
@@ -485,13 +502,15 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                                 ? "bg-gray-300"
                                 : "bg-yellow-500";
                             return (
-                              <div
+                              <button
                                 key={s.id || s.stepNumber}
-                                className={`w-6 h-6 rounded-full ${stepColor} flex items-center justify-center text-xs text-gray-900 font-medium`}
-                                title={s.error ? `Étape ${s.stepNumber}: ${s.error}` : `Étape ${s.stepNumber}: ${s.status}`}
+                                type="button"
+                                onClick={() => setEditingStep({ seq, step: s })}
+                                className={`w-6 h-6 rounded-full ${stepColor} flex items-center justify-center text-xs text-gray-900 font-medium cursor-pointer hover:opacity-80 transition-opacity`}
+                                title={s.error ? `Étape ${s.stepNumber}: ${s.error}` : `Étape ${s.stepNumber}: ${s.status} — cliquer pour voir l'email`}
                               >
                                 {s.stepNumber}
-                              </div>
+                              </button>
                             );
                           })}
                           {!seq.removedAt ? (
@@ -530,6 +549,22 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
           open={!!scheduleDialogCampaignId}
           onOpenChange={(v) => !v && setScheduleDialogCampaignId(null)}
           onScheduled={loadCampaigns}
+        />
+      )}
+
+      {editingStep && (
+        <StepPreviewDialog
+          step={editingStep.step}
+          prospectName={editingStep.seq.prospect?.name}
+          signature={workspaceSignature}
+          open={!!editingStep}
+          onOpenChange={(v) => !v && setEditingStep(null)}
+          onSaved={async () => {
+            if (expandedId) {
+              const detail = await getCampaignDetail(expandedId);
+              if (detail.success && detail.data) setExpandedDetail(detail.data);
+            }
+          }}
         />
       )}
     </div>

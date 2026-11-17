@@ -338,6 +338,57 @@ export async function removeProspectFromCampaign(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// ✏️ UPDATE STEP CONTENT — édition manuelle d'un email avant envoi
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Refuse si l'étape n'est plus `PENDING` — un email déjà envoyé, échoué ou
+ * en cours ne se modifie pas après coup (l'historique doit rester fidèle à
+ * ce qui a réellement été envoyé/tenté).
+ */
+export async function updateSequenceStepContent(
+  stepId: string,
+  data: { subject: string; content: string }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const session = await requireAuth();
+
+    const workspace = await prisma.workspace.findFirst({
+      where: { userId: session.user!.id! },
+      select: { id: true },
+    });
+    if (!workspace) {
+      return { success: false, error: "Workspace non trouvé" };
+    }
+
+    const step = await prisma.sequenceStep.findFirst({
+      where: { id: stepId, sequence: { workspaceId: workspace.id } },
+    });
+    if (!step) {
+      return { success: false, error: "Étape non trouvée" };
+    }
+
+    if (step.status !== "PENDING") {
+      return { success: false, error: "Impossible de modifier un email déjà envoyé ou en erreur" };
+    }
+
+    if (!data.subject.trim() || !data.content.trim()) {
+      return { success: false, error: "Objet et contenu requis" };
+    }
+
+    await prisma.sequenceStep.update({
+      where: { id: stepId },
+      data: { subject: data.subject, content: data.content },
+    });
+
+    return { success: true };
+  } catch (error) {
+    console.error("Update step content error:", error);
+    return { success: false, error: String(error) };
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 📋 CLONE SEQUENCE — dupliquer vers un ou plusieurs prospects
 // ═══════════════════════════════════════════════════════════════════════════
 
