@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import DOMPurify from "dompurify";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, PenLine } from "lucide-react";
 import { updateSequenceStepContent } from "@/actions/sequences";
@@ -49,25 +48,33 @@ export function StepPreviewDialog({
 }: StepPreviewDialogProps) {
   const isEditable = step.status === "PENDING";
   const [subject, setSubject] = useState(step.subject || "");
-  const [content, setContent] = useState(step.content);
   const [saving, setSaving] = useState(false);
+  // contentEditable en ref non-contrôlée (plutôt que `value` lié au state) :
+  // un contentEditable piloté par React à chaque frappe fait sauter le
+  // curseur en fin de texte à chaque re-render. On ne lit le DOM qu'au
+  // moment d'enregistrer ou d'insérer la signature.
+  const contentRef = useRef<HTMLDivElement>(null);
 
   // Réinitialise à chaque ouverture (l'étape sous-jacente peut changer entre
   // deux ouvertures du dialog sans que le composant soit démonté).
   useEffect(() => {
     if (open) {
       setSubject(step.subject || "");
-      setContent(step.content);
+      if (contentRef.current) {
+        contentRef.current.innerHTML = DOMPurify.sanitize(step.content);
+      }
     }
   }, [open, step]);
 
   const handleInsertSignature = () => {
-    if (!signature) return;
-    if (content.includes(signature)) return;
-    setContent((prev) => `${prev}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`);
+    if (!signature || !contentRef.current) return;
+    const current = contentRef.current.innerHTML;
+    if (current.includes(signature)) return;
+    contentRef.current.innerHTML = `${current}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`;
   };
 
   const handleSave = async () => {
+    const content = contentRef.current?.innerHTML ?? step.content;
     setSaving(true);
     try {
       const result = await updateSequenceStepContent(step.id, { subject, content });
@@ -119,7 +126,7 @@ export function StepPreviewDialog({
             </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label className="text-xs">Contenu (HTML)</Label>
+                <Label className="text-xs">Contenu</Label>
                 <Button
                   size="sm"
                   variant="outline"
@@ -132,11 +139,13 @@ export function StepPreviewDialog({
                   Insérer ma signature
                 </Button>
               </div>
-              <Textarea
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                className="bg-gray-100 border-gray-300 text-sm font-mono min-h-[200px]"
-                rows={10}
+              {/* Affiche/édite le rendu réel (pas les balises HTML brutes) —
+                  contentEditable plutôt qu'un textarea sur la chaîne HTML. */}
+              <div
+                ref={contentRef}
+                contentEditable
+                suppressContentEditableWarning
+                className="bg-gray-100 border border-gray-300 rounded-md text-sm min-h-[200px] p-3 prose prose-sm max-w-none focus:outline-none focus:ring-2 focus:ring-purple-500"
               />
             </div>
             <div className="flex justify-end gap-2">
