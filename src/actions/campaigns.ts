@@ -92,57 +92,58 @@ export async function saveSmtpConfig(
       return { success: false, error: "Mot de passe requis pour un nouveau compte" };
     }
 
-    // Calculé une seule fois en amont : les objets `create`/`update` d'un
-    // `upsert` Prisma sont TOUS LES DEUX construits en JS avant l'appel,
-    // même si un seul chemin s'exécute réellement — appeler `encrypt(undefined)`
-    // directement dans `create` plantait donc aussi en édition (chemin update).
+    // `upsert` valide la forme COMPLÈTE de `create` ET `update` contre le
+    // schéma avant de choisir lequel exécuter — `password` étant un `String`
+    // obligatoire (pas `String?`) côté Prisma, impossible de l'omettre
+    // conditionnellement dans `create` même quand c'est `update` qui
+    // s'exécute réellement (mot de passe laissé vide en édition). D'où ce
+    // `if/else` explicite : chaque branche ne construit que l'objet qu'elle
+    // utilise vraiment, avec uniquement les champs valides pour ce cas.
     const encryptedPassword = parsed.data.password ? encrypt(parsed.data.password) : undefined;
 
-    const result = await prisma.smtpConfig.upsert({
-      where: {
-        workspaceId_fromEmail: {
-          workspaceId,
-          fromEmail: parsed.data.fromEmail,
-        },
-      },
-      create: {
-        workspaceId,
-        host: parsed.data.host,
-        port: parsed.data.port,
-        secure: parsed.data.secure,
-        username: parsed.data.username,
-        // Garanti défini ici : `existing` est faux (sinon on serait dans le
-        // chemin `update`), donc le garde-fou ci-dessus a déjà validé sa présence.
-        password: encryptedPassword!,
-        fromEmail: parsed.data.fromEmail,
-        fromName: parsed.data.fromName,
-        provider: parsed.data.provider,
-        label: parsed.data.label || "Principal",
-        imapHost: parsed.data.imapHost || null,
-        imapPort: parsed.data.imapPort || null,
-        imapSecure: parsed.data.imapSecure ?? true,
-        dailyLimit: parsed.data.dailyLimit ?? preset.dailyLimit,
-        perMinuteLimit: preset.perMinuteLimit,
-        isDefault: existingCount === 0,
-      },
-      update: {
-        host: parsed.data.host,
-        port: parsed.data.port,
-        secure: parsed.data.secure,
-        username: parsed.data.username,
-        // Mot de passe vide = conserver l'existant (cf. commentaire du schéma).
-        ...(encryptedPassword ? { password: encryptedPassword } : {}),
-        fromName: parsed.data.fromName,
-        provider: parsed.data.provider,
-        label: parsed.data.label,
-        imapHost: parsed.data.imapHost,
-        imapPort: parsed.data.imapPort,
-        imapSecure: parsed.data.imapSecure,
-        dailyLimit: parsed.data.dailyLimit ?? preset.dailyLimit,
-        perMinuteLimit: preset.perMinuteLimit,
-        isVerified: false,
-      },
-    });
+    const result = existing
+      ? await prisma.smtpConfig.update({
+          where: { id: existing.id },
+          data: {
+            host: parsed.data.host,
+            port: parsed.data.port,
+            secure: parsed.data.secure,
+            username: parsed.data.username,
+            // Mot de passe vide = conserver l'existant (cf. commentaire du schéma).
+            ...(encryptedPassword ? { password: encryptedPassword } : {}),
+            fromName: parsed.data.fromName,
+            provider: parsed.data.provider,
+            label: parsed.data.label,
+            imapHost: parsed.data.imapHost,
+            imapPort: parsed.data.imapPort,
+            imapSecure: parsed.data.imapSecure,
+            dailyLimit: parsed.data.dailyLimit ?? preset.dailyLimit,
+            perMinuteLimit: preset.perMinuteLimit,
+            isVerified: false,
+          },
+        })
+      : await prisma.smtpConfig.create({
+          data: {
+            workspaceId,
+            host: parsed.data.host,
+            port: parsed.data.port,
+            secure: parsed.data.secure,
+            username: parsed.data.username,
+            // Garanti défini : le garde-fou ci-dessus exige un mot de passe
+            // quand `existing` est faux (création).
+            password: encryptedPassword!,
+            fromEmail: parsed.data.fromEmail,
+            fromName: parsed.data.fromName,
+            provider: parsed.data.provider,
+            label: parsed.data.label || "Principal",
+            imapHost: parsed.data.imapHost || null,
+            imapPort: parsed.data.imapPort || null,
+            imapSecure: parsed.data.imapSecure ?? true,
+            dailyLimit: parsed.data.dailyLimit ?? preset.dailyLimit,
+            perMinuteLimit: preset.perMinuteLimit,
+            isDefault: existingCount === 0,
+          },
+        });
 
     return { success: true, data: { id: result.id } };
   } catch (error) {
