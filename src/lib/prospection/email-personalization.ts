@@ -19,12 +19,15 @@
 import { getClaude } from "@/lib/ai/langchain";
 import { prisma } from "@/lib/prisma";
 import crypto from "crypto";
+import type { SectorSignal } from "@prisma/client";
 import {
   researchProspect as gatherRealSignals,
   type ProspectInput,
   type ProspectResearch,
   type LinkedInExperience,
 } from "./prospect-researcher";
+import type { LinkedInPostSignal } from "./linkedin-posts-batch";
+import type { LinkedInProfileSignal } from "./linkedin-profile-batch";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 🔗 UNSUBSCRIBE LINK HELPER
@@ -76,12 +79,23 @@ interface ProspectData {
 }
 
 interface PersonalizationHook {
-  source: "company_trigger" | "linkedin" | "company_news" | "industry_news" | "none";
+  source:
+    | "company_trigger"
+    | "linkedin_post"
+    | "google_reviews"
+    | "linkedin"
+    | "company_news"
+    | "sector_news"
+    | "industry_news"
+    | "none";
   trigger?: string;         // Levée de fonds / recrutement actif détecté
   headline?: string;       // Titre LinkedIn (poste actuel)
   recentActivity?: string; // Activité récente LinkedIn
   companyNews?: string;    // Dernière actu de l'entreprise
   industryNews?: string;   // Dernière actu du secteur
+  linkedInPost?: string;   // Contenu réel d'un post LinkedIn récent (Apify)
+  googleReview?: { text: string; rating: number; author?: string | null };
+  sectorSignal?: { title: string; category: string }; // Actu/réglementation OF/Qualiopi (SectorSignal)
 }
 
 export interface ResearchResult {
@@ -101,6 +115,13 @@ export interface ResearchResult {
   techStack: string[];
   linkedInAbout: string | null;
   linkedInExperiences: LinkedInExperience[];
+  /** Vrais posts LinkedIn récents (Apify) — cf. `prospect-researcher.ts`. */
+  linkedInRecentPosts: LinkedInPostSignal[];
+  /** Avis Google texte réel (si résolu — Serper reviews, non garanti). */
+  googleReviews: Array<{ text: string; rating: number; author: string | null }>;
+  /** Actualité/réglementation sectorielle OF/Qualiopi — lecture DB (cron
+   * quotidien), zéro appel Serper au moment de la personnalisation. */
+  sectorNews: SectorSignal[];
   jobTenure: string | null;
   recentJobChange: boolean;
   urgencySignal: string;
@@ -129,16 +150,34 @@ interface EmailPersonalizationInput {
    * même prospect. Portée à l'appelant : pas de cache module-level, donc pas
    * de staleness entre deux lancements de campagne différents. */
   researchCache?: Map<string, Promise<ResearchResult>>;
+  /** Préchargés une fois par cycle de campagne (pas par step) — cf.
+   * `prefetchLinkedInPosts`/`prefetchLinkedInProfiles` dans
+   * `campaign-lifecycle.ts`. Absents en mode template ou hors campagne. */
+  linkedInPostsCache?: Map<string, LinkedInPostSignal[]>;
+  linkedInProfileCache?: Map<string, LinkedInProfileSignal>;
+  /** Résolu une seule fois par cycle (lecture DB, pas par prospect) — cf.
+   * `getRelevantSectorNews()`. */
+  sectorNews?: SectorSignal[];
 }
 
 function getCachedResearch(
   prospect: ProspectData,
-  cache?: Map<string, Promise<ResearchResult>>
+  cache?: Map<string, Promise<ResearchResult>>,
+  linkedInPostsCache?: Map<string, LinkedInPostSignal[]>,
+  linkedInProfileCache?: Map<string, LinkedInProfileSignal>,
+  sectorNews?: SectorSignal[]
 ): Promise<ResearchResult> {
-  if (!cache) return researchProspect(prospect);
+  const run = () =>
+    researchProspect(
+      prospect,
+      linkedInPostsCache?.get(prospect.id),
+      linkedInProfileCache?.get(prospect.id),
+      sectorNews
+    );
+  if (!cache) return run();
   const existing = cache.get(prospect.id);
   if (existing) return existing;
-  const promise = researchProspect(prospect);
+  const promise = run();
   cache.set(prospect.id, promise);
   return promise;
 }
@@ -181,7 +220,12 @@ async function scrapeIndustryNews(industry: string): Promise<string | null> {
   }
 }
 
-export async function researchProspect(prospect: ProspectData): Promise<ResearchResult> {
+export async function researchProspect(
+  prospect: ProspectData,
+  linkedInPosts?: LinkedInPostSignal[],
+  linkedInProfile?: LinkedInProfileSignal,
+  sectorNewsInput?: SectorSignal[]
+): Promise<ResearchResult> {
   // Recherche approfondie pour personnalisation maximale
   const research: ResearchResult = {
     recentActivity: [],
@@ -196,6 +240,9 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
     techStack: [],
     linkedInAbout: null,
     linkedInExperiences: [],
+    linkedInRecentPosts: [],
+    googleReviews: [],
+    sectorNews: sectorNewsInput ?? [],
     jobTenure: null,
     recentJobChange: false,
     urgencySignal: "",
@@ -208,17 +255,20 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
     // entreprise) — réutilise le moteur de recherche de l'Agent CSO
     // (prospect-researcher.ts), déjà exporté et utilisé tel quel ailleurs,
     // pour ne pas dupliquer une 3e fois la logique de scrape/recherche.
-    const signals = await gatherRealSignals({
-      id: prospect.id,
-      name: prospect.name,
-      company: prospect.company,
-      jobTitle: prospect.jobTitle,
-      linkedInUrl: prospect.linkedInUrl,
-      email: prospect.email,
-      location: prospect.location,
-      notes: prospect.notes,
-      enrichmentData: prospect.enrichmentData,
-    } as ProspectInput);
+    const signals = await gatherRealSignals(
+      {
+        id: prospect.id,
+        name: prospect.name,
+        company: prospect.company,
+        jobTitle: prospect.jobTitle,
+        linkedInUrl: prospect.linkedInUrl,
+        email: prospect.email,
+        location: prospect.location,
+        notes: prospect.notes,
+        enrichmentData: prospect.enrichmentData,
+      } as ProspectInput,
+      { linkedInPosts, linkedInProfile }
+    );
 
     research.companyNews = signals.recentNews;
     research.hiringSignals = signals.hiringSignals;
@@ -226,6 +276,8 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
     research.techStack = signals.techStack;
     research.linkedInAbout = signals.linkedInAbout;
     research.linkedInExperiences = signals.linkedInExperiences;
+    research.linkedInRecentPosts = signals.linkedInRecentPosts;
+    research.googleReviews = signals.googleReviews;
     research.jobTenure = signals.jobTenure;
     research.recentJobChange = signals.recentJobChange;
     research.urgencySignal = signals.urgencySignal;
@@ -233,8 +285,19 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
     research.icebreakerLine = signals.icebreakerLine;
     research.confidence = signals.confidence;
 
+    // Priorité : signal entreprise fort > post LinkedIn réel > avis Google >
+    // profil LinkedIn (headline/about) > actu entreprise > veille secteur
+    // OF/Qualiopi (cache DB) > actu secteur générique (fallback final, requête
+    // Serper ad-hoc — seulement si rien d'autre n'est disponible).
     if (signals.companyTrigger) {
       research.personalizationHook = { source: "company_trigger", trigger: signals.companyTrigger };
+    } else if (signals.linkedInRecentPosts[0]) {
+      research.personalizationHook = { source: "linkedin_post", linkedInPost: signals.linkedInRecentPosts[0].content };
+    } else if (signals.googleReviews[0]) {
+      research.personalizationHook = {
+        source: "google_reviews",
+        googleReview: signals.googleReviews[0],
+      };
     } else if (signals.linkedInHeadline) {
       research.personalizationHook = {
         source: "linkedin",
@@ -243,9 +306,14 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
       };
     } else if (research.companyNews[0]) {
       research.personalizationHook = { source: "company_news", companyNews: research.companyNews[0] };
+    } else if (research.sectorNews[0]) {
+      research.personalizationHook = {
+        source: "sector_news",
+        sectorSignal: { title: research.sectorNews[0].title, category: research.sectorNews[0].category },
+      };
     }
 
-    // ── 3. Actualités secteur (fallback final) ────────────────────────────
+    // ── 3. Actualités secteur génériques (fallback final) ─────────────────
     if (research.personalizationHook.source === "none" && prospect.industry) {
       const industryHeadline = await scrapeIndustryNews(prospect.industry);
       if (industryHeadline) {
@@ -373,11 +441,22 @@ export async function researchProspect(prospect: ProspectData): Promise<Research
 export async function generatePersonalizedEmail(
   input: EmailPersonalizationInput
 ): Promise<PersonalizedEmail> {
-  const { prospect, sequenceStep, ourOffer, ourCompany, senderName, previousEmails = [], researchCache } = input;
+  const {
+    prospect,
+    sequenceStep,
+    ourOffer,
+    ourCompany,
+    senderName,
+    previousEmails = [],
+    researchCache,
+    linkedInPostsCache,
+    linkedInProfileCache,
+    sectorNews,
+  } = input;
   const signatureName = senderName?.trim() || "Notre équipe";
 
   // 1. Recherche approfondie du prospect (mémoïsée par prospect si un cache est fourni)
-  const research = await getCachedResearch(prospect, researchCache);
+  const research = await getCachedResearch(prospect, researchCache, linkedInPostsCache, linkedInProfileCache, sectorNews);
 
   // 2. Calcul du score de personnalisation
   let personalizationScore = 0;
@@ -394,12 +473,21 @@ export async function generatePersonalizedEmail(
   if (research.personalizationHook.source === "company_trigger") {
     personalizationScore += 35;
     personalizationPoints.push(`Signal fort: ${research.personalizationHook.trigger}`);
+  } else if (research.personalizationHook.source === "linkedin_post") {
+    personalizationScore += 35;
+    personalizationPoints.push(`Post LinkedIn réel: ${research.personalizationHook.linkedInPost}`);
+  } else if (research.personalizationHook.source === "google_reviews") {
+    personalizationScore += 25;
+    personalizationPoints.push(`Avis Google: ${research.personalizationHook.googleReview?.text}`);
   } else if (research.personalizationHook.source === "linkedin") {
     personalizationScore += 30;
     personalizationPoints.push(`LinkedIn: ${research.personalizationHook.headline ?? "profil trouvé"}`);
   } else if (research.personalizationHook.source === "company_news") {
     personalizationScore += 20;
     personalizationPoints.push(`Company news: ${research.personalizationHook.companyNews}`);
+  } else if (research.personalizationHook.source === "sector_news") {
+    personalizationScore += 15;
+    personalizationPoints.push(`Secteur OF/Qualiopi: ${research.personalizationHook.sectorSignal?.title}`);
   } else if (research.personalizationHook.source === "industry_news") {
     personalizationScore += 10;
     personalizationPoints.push(`Industry news: ${research.personalizationHook.industryNews}`);
@@ -428,6 +516,20 @@ Source: Signal fort détecté (levée de fonds ou recrutement actif)
 - "${hook.trigger}"
 → Ouvre l'email en référençant explicitement cet évènement (ex: féliciter pour la levée, ou noter la croissance liée au recrutement) de façon naturelle, jamais générique.
 `;
+    } else if (hook.source === "linkedin_post") {
+      hookSection = `
+**ACCROCHE PERSONNALISÉE (OBLIGATOIRE - utilise cette info pour ouvrir l'email):**
+Source: Post LinkedIn réel et récent du prospect
+- "${hook.linkedInPost}"
+→ Ouvre l'email en réagissant précisément au contenu de ce post (jamais une paraphrase vague — montre que tu l'as vraiment lu).
+`;
+    } else if (hook.source === "google_reviews") {
+      hookSection = `
+**ACCROCHE PERSONNALISÉE (OBLIGATOIRE - utilise cette info pour ouvrir l'email):**
+Source: Avis client Google récent sur ${prospect.company}
+- "${hook.googleReview?.text}" (${hook.googleReview?.rating}★${hook.googleReview?.author ? `, par ${hook.googleReview.author}` : ""})
+→ Ouvre l'email en faisant référence à cet avis de façon naturelle (ex: lien avec la réputation/qualité perçue), jamais en citant mot pour mot une note chiffrée de façon mécanique.
+`;
     } else if (hook.source === "linkedin") {
       hookSection = `
 **ACCROCHE PERSONNALISÉE (OBLIGATOIRE - utilise cette info pour ouvrir l'email):**
@@ -442,6 +544,13 @@ ${hook.recentActivity ? `- Activité récente: "${hook.recentActivity}"` : ""}
 Source: Actualités entreprise
 - Actualité récente de ${prospect.company}: "${hook.companyNews}"
 → Ouvre l'email en faisant référence à cette actualité de façon naturelle et pertinente.
+`;
+    } else if (hook.source === "sector_news") {
+      hookSection = `
+**ACCROCHE PERSONNALISÉE (OBLIGATOIRE - utilise cette info pour ouvrir l'email):**
+Source: ${hook.sectorSignal?.category === "regulation" ? "Nouvelle réglementation" : "Actualité"} secteur Qualiopi/organismes de formation
+- "${hook.sectorSignal?.title}"
+→ Ouvre l'email en reliant cette actualité/réglementation à l'activité du prospect, de façon naturelle et concrète (jamais un simple rappel d'info générique).
 `;
     } else if (hook.source === "industry_news") {
       hookSection = `
@@ -474,6 +583,9 @@ ${prospect.location ? `- Localisation: ${prospect.location}` : ""}
 **RECHERCHE:**
 ${research.icebreakerLine ? `- Accroche suggérée (déjà affinée, à réutiliser ou adapter): "${research.icebreakerLine}"` : ""}
 ${research.urgencySignal ? `- Signal d'urgence/timing: ${research.urgencySignal}` : ""}
+${research.linkedInRecentPosts[0] ? `- Post LinkedIn récent: "${research.linkedInRecentPosts[0].content.slice(0, 200)}"` : ""}
+${research.googleReviews[0] ? `- Avis Google client: "${research.googleReviews[0].text.slice(0, 200)}" (${research.googleReviews[0].rating}★${research.googleReviews[0].author ? `, ${research.googleReviews[0].author}` : ""})` : ""}
+${research.sectorNews[0] ? `- ${research.sectorNews[0].category === "regulation" ? "Nouvelle réglementation" : "Actualité"} secteur Qualiopi/OF: "${research.sectorNews[0].title}"` : ""}
 ${research.companyNews.length > 0 ? `- Actualités récentes: ${research.companyNews.join(", ")}` : ""}
 ${research.hiringSignals.length > 0 ? `- Recrutements actifs détectés: ${research.hiringSignals.join(", ")}` : ""}
 ${research.companyStage ? `- Stade de l'entreprise: ${research.companyStage}` : ""}
@@ -781,10 +893,16 @@ function generateFallbackEmail(
 
   const hook = research.personalizationHook;
   let openingLine = `J'ai vu que ${prospect.company} ${research.companyNews[0] || "est dans un secteur en pleine évolution"}.`;
-  if (hook.source === "linkedin" && hook.headline) {
+  if (hook.source === "linkedin_post" && hook.linkedInPost) {
+    openingLine = `J'ai vu votre post LinkedIn : "${hook.linkedInPost.slice(0, 120)}".`;
+  } else if (hook.source === "google_reviews" && hook.googleReview) {
+    openingLine = `J'ai vu un avis client récent sur ${prospect.company} : "${hook.googleReview.text.slice(0, 120)}".`;
+  } else if (hook.source === "linkedin" && hook.headline) {
     openingLine = `J'ai vu sur votre profil LinkedIn que vous êtes ${hook.headline}${hook.recentActivity ? ` — et notamment : "${hook.recentActivity.slice(0, 100)}"` : ""}.`;
   } else if (hook.source === "company_news" && hook.companyNews) {
     openingLine = `J'ai vu que ${prospect.company} fait l'actualité : "${hook.companyNews}".`;
+  } else if (hook.source === "sector_news" && hook.sectorSignal) {
+    openingLine = `${hook.sectorSignal.category === "regulation" ? "Une nouvelle réglementation" : "Une actualité"} du secteur Qualiopi/OF a retenu mon attention : "${hook.sectorSignal.title}".`;
   } else if (hook.source === "industry_news" && hook.industryNews) {
     openingLine = `Le secteur ${prospect.industry || "dans lequel évolue " + prospect.company} connaît un changement fort : "${hook.industryNews}".`;
   }

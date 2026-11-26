@@ -139,7 +139,9 @@ export async function POST(req: NextRequest) {
     linkedInHeadline: headline ?? jobTitle ?? null,
     linkedInAbout: about ?? null,
     linkedInExperiences: experiences ?? [],
+    linkedInRecentPosts: [],
     recentLinkedInActivity: null,
+    googleReviews: [],
     jobTenure: null,
     recentJobChange: false,
     topPainPoint: about

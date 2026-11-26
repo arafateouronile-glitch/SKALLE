@@ -8,10 +8,12 @@
  * - Inférence IA sur les signaux collectés
  */
 
-import { searchGoogle } from "@/lib/ai/serper";
+import { searchGoogle, searchGoogleMaps, searchGoogleReviews } from "@/lib/ai/serper";
 import { linkedinProfileTool } from "@/lib/ai/tools";
 import { getClaude } from "@/lib/ai/langchain";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
+import type { LinkedInPostSignal } from "./linkedin-posts-batch";
+import type { LinkedInProfileSignal } from "./linkedin-profile-batch";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,11 +47,15 @@ export interface ProspectResearch {
 
   // Person triggers
   linkedInHeadline: string | null;
-  linkedInAbout: string | null;           // Section "À propos" complète (via extension Chrome)
-  linkedInExperiences: LinkedInExperience[]; // Expériences (via extension Chrome)
+  linkedInAbout: string | null;           // Section "À propos" complète (extension Chrome ou Apify profile-scraper)
+  linkedInExperiences: LinkedInExperience[]; // Expériences (extension Chrome ou Apify profile-scraper)
+  linkedInRecentPosts: LinkedInPostSignal[]; // Vrais posts récents (Apify linkedin-profile-posts), pas un proxy de snippets
   recentLinkedInActivity: string | null;
   jobTenure: string | null;
   recentJobChange: boolean;
+
+  // Avis Google — texte réel (pas seulement la note moyenne), quand résolu
+  googleReviews: Array<{ text: string; rating: number; author: string | null }>;
 
   // Derived intelligence
   topPainPoint: string;
@@ -122,7 +128,17 @@ function inferPainPoint(jobTitle: string, companyStage: string, hiringSignals: s
 // ─── Main Research Function ───────────────────────────────────────────────────
 
 export async function researchProspect(
-  prospect: ProspectInput
+  prospect: ProspectInput,
+  options?: {
+    /** Posts LinkedIn réels déjà préchargés par lots pour ce prospect — cf.
+     * `prefetchLinkedInPosts` (`linkedin-posts-batch.ts`), appelé une fois par
+     * cycle de campagne, pas ici (un run Apify par prospect serait trop lent/coûteux). */
+    linkedInPosts?: LinkedInPostSignal[];
+    /** About/expériences réels déjà préchargés — cf. `prefetchLinkedInProfiles`
+     * (`linkedin-profile-batch.ts`), seulement pour les prospects sans donnée
+     * extension Chrome déjà disponible. */
+    linkedInProfile?: LinkedInProfileSignal;
+  }
 ): Promise<ProspectResearch> {
   const hasSerper = !!process.env.SERPER_API_KEY;
   const companyName = prospect.company?.trim() || "";
@@ -141,10 +157,14 @@ export async function researchProspect(
   let recentNews: string[] = [];
   let techStack: string[] = [];
   let linkedInHeadline: string | null = liEnrich?.headline ?? null;
-  let linkedInAbout: string | null = liEnrich?.about ?? null;
-  let linkedInExperiences: LinkedInExperience[] = liEnrich?.experiences ?? [];
-  let recentLinkedInActivity: string | null = null;
+  // Priorité : extension Chrome (gratuit) > profil Apify préchargé (payant) > rien
+  let linkedInAbout: string | null = liEnrich?.about ?? options?.linkedInProfile?.about ?? null;
+  let linkedInExperiences: LinkedInExperience[] =
+    liEnrich?.experiences?.length ? liEnrich.experiences : options?.linkedInProfile?.experiences ?? [];
+  const linkedInRecentPosts: LinkedInPostSignal[] = options?.linkedInPosts ?? [];
+  let recentLinkedInActivity: string | null = linkedInRecentPosts[0]?.content ?? null;
   let serperUsed = false;
+  let googleReviews: ProspectResearch["googleReviews"] = [];
 
   // ── 1. Company news + hiring signals via Serper ──────────────────────────────
   if (hasSerper && companyName) {
@@ -202,6 +222,36 @@ export async function researchProspect(
     } catch {
       // Serper optional — continue without
     }
+
+    // Avis Google — résolution du lieu via Maps (déjà utilisé ailleurs dans
+    // ce repo pour local-radar), puis tentative sur l'endpoint reviews de
+    // Serper (non documenté publiquement — dégrade silencieusement si
+    // indisponible, aucun fallback payant branché derrière, cf. plan).
+    try {
+      const places = await searchGoogleMaps(
+        `${companyName} ${prospect.location ?? ""}`.trim(),
+        3
+      );
+      const normalizedCompany = companyName.toLowerCase();
+      const match =
+        places.find((p) => p.title?.toLowerCase().includes(normalizedCompany) || normalizedCompany.includes(p.title?.toLowerCase() ?? "\u0000")) ??
+        places[0];
+      if (match?.placeId) {
+        const reviews = await searchGoogleReviews(match.placeId);
+        if (reviews?.length) {
+          googleReviews = reviews
+            .filter((r) => r.snippet)
+            .slice(0, 5)
+            .map((r) => ({
+              text: r.snippet!.slice(0, 300),
+              rating: r.rating ?? 0,
+              author: r.user?.name ?? null,
+            }));
+        }
+      }
+    } catch {
+      // Avis Google optionnels — continue sans
+    }
   }
 
   // ── 2. LinkedIn profile via existing tool ─────────────────────────────────
@@ -227,10 +277,15 @@ export async function researchProspect(
 
       if (!data.error) {
         linkedInHeadline = data.headline ?? null;
-        const latestPost = data.recentPosts?.[0];
-        if (latestPost) {
-          const postText = (latestPost.text ?? latestPost.content ?? "").slice(0, 150);
-          if (postText.length > 20) recentLinkedInActivity = postText;
+        // Ne sert que de repli si aucun vrai post Apify n'a déjà été préchargé
+        // (ce chemin est un proxy faible — snippets Google, pas le texte réel
+        // du post — cf. commentaire sur `recentPosts` plus haut dans ce fichier).
+        if (!recentLinkedInActivity) {
+          const latestPost = data.recentPosts?.[0];
+          if (latestPost) {
+            const postText = (latestPost.text ?? latestPost.content ?? "").slice(0, 150);
+            if (postText.length > 20) recentLinkedInActivity = postText;
+          }
         }
       }
     } catch {
@@ -281,6 +336,8 @@ export async function researchProspect(
     icebreakerLine = `J'ai lu votre post sur "${recentLinkedInActivity.slice(0, 60)}…"`;
   } else if (hiringSignals[0]) {
     icebreakerLine = `J'ai remarqué que ${companyName} recrute activement en ce moment`;
+  } else if (googleReviews[0]) {
+    icebreakerLine = `J'ai vu un avis client récent sur ${companyName} : "${googleReviews[0].text.slice(0, 60)}…"`;
   } else if (prospect.source === "JOB_BOARD_SIGNAL") {
     icebreakerLine = `J'ai vu que ${companyName} cherche à renforcer son équipe`;
   }
@@ -322,7 +379,9 @@ Signal principal : ${companyTrigger ?? recentLinkedInActivity ?? hiringSignals[0
     linkedInHeadline,
     linkedInAbout,
     linkedInExperiences,
+    linkedInRecentPosts,
     recentLinkedInActivity,
+    googleReviews,
     jobTenure: tenure,
     recentJobChange: recentChange,
     topPainPoint,
@@ -340,14 +399,21 @@ Signal principal : ${companyTrigger ?? recentLinkedInActivity ?? hiringSignals[0
  */
 export async function researchProspectsBatch(
   prospects: ProspectInput[],
-  maxConcurrent = 3
+  maxConcurrent = 3,
+  linkedInPostsByProspectId?: Map<string, LinkedInPostSignal[]>,
+  linkedInProfileByProspectId?: Map<string, LinkedInProfileSignal>
 ): Promise<Map<string, ProspectResearch>> {
   const results = new Map<string, ProspectResearch>();
 
   for (let i = 0; i < prospects.length; i += maxConcurrent) {
     const batch = prospects.slice(i, i + maxConcurrent);
     const settled = await Promise.allSettled(
-      batch.map((p) => researchProspect(p))
+      batch.map((p) =>
+        researchProspect(p, {
+          linkedInPosts: linkedInPostsByProspectId?.get(p.id),
+          linkedInProfile: linkedInProfileByProspectId?.get(p.id),
+        })
+      )
     );
     settled.forEach((r, idx) => {
       if (r.status === "fulfilled") {

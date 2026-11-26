@@ -15,6 +15,9 @@ import { personalizeEmail, buildProductContext } from "@/lib/email/personalize-e
 import { type StepTemplate } from "@/lib/email/template-personalization";
 import { useCredits } from "@/lib/credits";
 import type { ResearchResult } from "@/lib/prospection/email-personalization";
+import { prefetchLinkedInPosts } from "@/lib/prospection/linkedin-posts-batch";
+import { prefetchLinkedInProfiles } from "@/lib/prospection/linkedin-profile-batch";
+import { getRelevantSectorNews } from "@/lib/services/sales/sector-signals";
 
 const PERSONALIZE_BATCH_CONCURRENCY = 3;
 
@@ -37,6 +40,7 @@ interface PersonalizeTask {
     industry: string | null;
     location: string | null;
     linkedInUrl: string | null;
+    enrichmentData?: unknown;
   };
   template: StepTemplate;
 }
@@ -157,6 +161,29 @@ export async function personalizeCampaignCore(
     let personalized = 0;
     let creditsExhausted = false;
 
+    // Préchargement par lots des signaux LinkedIn réels (posts + profil
+    // complet) et de la veille sectorielle OF/Qualiopi — UNE FOIS par cycle
+    // de campagne, dédupliqué par prospect (pas par tâche : un prospect avec
+    // 3 steps ne doit déclencher qu'un seul run Apify, pas 3). Uniquement en
+    // mode "ai" — le mode template ne doit jamais consommer de budget Apify.
+    const uniqueProspectsById = new Map<string, PersonalizeTask["prospect"]>();
+    for (const t of tasks) uniqueProspectsById.set(t.prospect.id, t.prospect);
+    const uniqueProspects = [...uniqueProspectsById.values()];
+
+    const [linkedInPostsCache, linkedInProfileCache, sectorNews] =
+      mode === "ai"
+        ? await Promise.all([
+            prefetchLinkedInPosts(uniqueProspects).catch(() => new Map()),
+            prefetchLinkedInProfiles(
+              uniqueProspects.map((p) => ({
+                ...p,
+                enrichmentData: p.enrichmentData as Record<string, unknown> | null,
+              }))
+            ).catch(() => new Map()),
+            getRelevantSectorNews(2).catch(() => []),
+          ])
+        : [new Map(), new Map(), []];
+
     // Un seul cache pour tout le cycle : sans lui, la recherche prospect
     // (LinkedIn + Serper) serait refaite une fois par step au lieu d'une fois
     // par prospect (2-3x le coût pour une séquence à 2-3 steps).
@@ -183,7 +210,18 @@ export async function personalizeCampaignCore(
           }
 
           try {
-            const result = await personalizeEmail({ prospect: task.prospect, stepTemplate: task.template, mode, sender, ourOffer, signature: workspace?.signature, researchCache });
+            const result = await personalizeEmail({
+              prospect: task.prospect,
+              stepTemplate: task.template,
+              mode,
+              sender,
+              ourOffer,
+              signature: workspace?.signature,
+              researchCache,
+              linkedInPostsCache,
+              linkedInProfileCache,
+              sectorNews,
+            });
             await prisma.sequenceStep.update({
               where: { id: task.stepId },
               data: {

@@ -10,6 +10,9 @@ import {
   type StepTemplate,
 } from "./template-personalization";
 import type { ResearchResult } from "@/lib/prospection/email-personalization";
+import type { LinkedInPostSignal } from "@/lib/prospection/linkedin-posts-batch";
+import type { LinkedInProfileSignal } from "@/lib/prospection/linkedin-profile-batch";
+import type { SectorSignal } from "@prisma/client";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 📊 TYPES
@@ -38,6 +41,11 @@ export interface PersonalizeParams {
   /** Mémoïsation de la recherche prospect partagée entre les appels d'un même
    * cycle de personnalisation — cf. `email-personalization.ts`. */
   researchCache?: Map<string, Promise<ResearchResult>>;
+  /** Préchargés une fois par cycle de campagne (pas par step/appel) — cf.
+   * `campaign-lifecycle.ts`. */
+  linkedInPostsCache?: Map<string, LinkedInPostSignal[]>;
+  linkedInProfileCache?: Map<string, LinkedInProfileSignal>;
+  sectorNews?: SectorSignal[];
 }
 
 export interface PersonalizedResult {
@@ -105,7 +113,18 @@ export function buildProductContext(
 export async function personalizeEmail(
   params: PersonalizeParams
 ): Promise<PersonalizedResult> {
-  const { prospect, stepTemplate, mode, sender, ourOffer, signature, researchCache } = params;
+  const {
+    prospect,
+    stepTemplate,
+    mode,
+    sender,
+    ourOffer,
+    signature,
+    researchCache,
+    linkedInPostsCache,
+    linkedInProfileCache,
+    sectorNews,
+  } = params;
 
   // Mode AI : tenter la personnalisation OpenAI
   if (mode === "ai" && hasAIPersonalization()) {
@@ -134,6 +153,9 @@ export async function personalizeEmail(
         ourCompany: sender.company,
         senderName: sender.name,
         researchCache,
+        linkedInPostsCache,
+        linkedInProfileCache,
+        sectorNews,
       });
 
       return {

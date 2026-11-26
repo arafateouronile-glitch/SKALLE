@@ -1563,6 +1563,26 @@ model QualiopiOrganism {
   @@index([syncedAt])
 }
 
+// Veille sectorielle OF/Qualiopi (actualité + réglementation) — signal
+// PARTAGÉ, pas par workspace : la même actualité s'applique à tous les
+// prospects du secteur. Alimenté par `syncSectorSignals()` (cron quotidien,
+// src/lib/services/sales/sector-signals.ts), lu par la personnalisation
+// d'email via `getRelevantSectorNews()` (simple lecture DB, zéro appel
+// Serper au moment de la personnalisation).
+model SectorSignal {
+  id          String    @id @default(cuid())
+  title       String
+  summary     String?
+  url         String    @unique
+  category    String // "news" | "regulation"
+  sourceQuery String?
+  publishedAt DateTime?
+  fetchedAt   DateTime  @default(now())
+
+  @@index([category])
+  @@index([fetchedAt])
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // CMO AGENT — Objectifs + File de propositions à valider
 // ═══════════════════════════════════════════════════════════════════════════
