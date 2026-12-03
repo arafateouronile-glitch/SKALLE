@@ -54,6 +54,8 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [showHtmlImport, setShowHtmlImport] = useState(false);
   const [htmlImportValue, setHtmlImportValue] = useState("");
+  const [selectedImg, setSelectedImg] = useState<HTMLImageElement | null>(null);
+  const [imgWidth, setImgWidth] = useState(240);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -89,6 +91,7 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
     setEditingId(null);
     setName("");
     setShowHtmlImport(false);
+    setSelectedImg(null);
     setDialogOpen(true);
   };
 
@@ -96,23 +99,65 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
     setEditingId(sig.id);
     setName(sig.name);
     setShowHtmlImport(false);
+    setSelectedImg(null);
     setDialogOpen(true);
   };
 
+  // Le cadre violet qui indique l'image sélectionnée pour le redimensionnement
+  // est purement visuel (outline inline) — jamais persisté : on le retire
+  // d'une copie du nœud avant de lire le HTML (sauvegarde, import HTML).
+  const getCleanContentHtml = (): string => {
+    if (!contentRef.current) return "";
+    const clone = contentRef.current.cloneNode(true) as HTMLDivElement;
+    clone.querySelectorAll("img").forEach((img) => {
+      img.style.removeProperty("outline");
+      img.style.removeProperty("outline-offset");
+    });
+    return clone.innerHTML;
+  };
+
+  const selectImage = (img: HTMLImageElement | null) => {
+    if (selectedImg && selectedImg !== img) {
+      selectedImg.style.removeProperty("outline");
+      selectedImg.style.removeProperty("outline-offset");
+    }
+    if (img) {
+      img.style.outline = "2px solid #9333ea";
+      img.style.outlineOffset = "2px";
+      const current = parseInt(img.style.width) || Math.round(img.getBoundingClientRect().width) || 240;
+      setImgWidth(Math.min(600, Math.max(60, current)));
+    }
+    setSelectedImg(img);
+  };
+
+  const handleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    selectImage(target.tagName === "IMG" ? (target as HTMLImageElement) : null);
+  };
+
+  const applyImgWidth = (width: number) => {
+    setImgWidth(width);
+    if (selectedImg) {
+      selectedImg.style.width = `${width}px`;
+      selectedImg.style.maxWidth = "100%";
+    }
+  };
+
   const openHtmlImport = () => {
-    setHtmlImportValue(contentRef.current?.innerHTML ?? "");
+    setHtmlImportValue(getCleanContentHtml());
     setShowHtmlImport(true);
   };
 
   const applyHtmlImport = () => {
     if (!contentRef.current) return;
     contentRef.current.innerHTML = DOMPurify.sanitize(htmlImportValue);
+    setSelectedImg(null);
     setShowHtmlImport(false);
     toast.success("HTML importé");
   };
 
   const handleSave = async () => {
-    const content = contentRef.current?.innerHTML ?? "";
+    const content = getCleanContentHtml();
     if (!name.trim() || !content.trim()) {
       toast.error("Nom et contenu requis");
       return;
@@ -176,6 +221,11 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
         return;
       }
       contentRef.current.innerHTML = `${contentRef.current.innerHTML}<img src="${data.url}" alt="" style="max-width:240px;display:block;margin-top:8px" />`;
+      // innerHTML += recrée tous les nœuds — toute référence précédente
+      // (selectedImg) est périmée. On sélectionne la nouvelle image insérée
+      // pour que le contrôle de taille soit immédiatement disponible.
+      const images = contentRef.current.querySelectorAll("img");
+      selectImage((images[images.length - 1] as HTMLImageElement) ?? null);
     } catch {
       toast.error("Échec de l'upload");
     } finally {
@@ -380,8 +430,43 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
                 ref={attachContentRef}
                 contentEditable
                 suppressContentEditableWarning
+                onClick={handleContentClick}
                 className="bg-gray-100 border border-gray-300 rounded-md text-sm min-h-[140px] p-3 prose prose-sm max-w-none focus:outline-none focus:ring-2 focus:ring-purple-500"
               />
+
+              {selectedImg && (
+                <div className="flex items-center gap-3 bg-purple-50 border border-purple-200 rounded-md px-3 py-2">
+                  <span className="text-xs text-purple-700 whitespace-nowrap">Taille de l&apos;image</span>
+                  <input
+                    type="range"
+                    min={60}
+                    max={600}
+                    step={10}
+                    value={imgWidth}
+                    onChange={(e) => applyImgWidth(parseInt(e.target.value))}
+                    className="flex-1 accent-purple-600"
+                  />
+                  <span className="text-xs text-purple-700 w-12 text-right">{imgWidth}px</span>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: "S", width: 120 },
+                      { label: "M", width: 240 },
+                      { label: "L", width: 400 },
+                    ].map((preset) => (
+                      <Button
+                        key={preset.label}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 w-6 p-0 text-xs"
+                        onClick={() => applyImgWidth(preset.width)}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
