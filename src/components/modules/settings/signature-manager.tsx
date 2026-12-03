@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import DOMPurify from "dompurify";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Card,
@@ -21,7 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, PenLine, Plus, Trash2, Star, Pencil, Image as ImageIcon } from "lucide-react";
+import { Loader2, PenLine, Plus, Trash2, Star, Pencil, Image as ImageIcon, Code2 } from "lucide-react";
 import {
   listSignatures,
   createSignature,
@@ -51,6 +52,8 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [showHtmlImport, setShowHtmlImport] = useState(false);
+  const [htmlImportValue, setHtmlImportValue] = useState("");
   const contentRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -85,13 +88,27 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
   const openCreate = () => {
     setEditingId(null);
     setName("");
+    setShowHtmlImport(false);
     setDialogOpen(true);
   };
 
   const openEdit = (sig: Signature) => {
     setEditingId(sig.id);
     setName(sig.name);
+    setShowHtmlImport(false);
     setDialogOpen(true);
+  };
+
+  const openHtmlImport = () => {
+    setHtmlImportValue(contentRef.current?.innerHTML ?? "");
+    setShowHtmlImport(true);
+  };
+
+  const applyHtmlImport = () => {
+    if (!contentRef.current) return;
+    contentRef.current.innerHTML = DOMPurify.sanitize(htmlImportValue);
+    setShowHtmlImport(false);
+    toast.success("HTML importé");
   };
 
   const handleSave = async () => {
@@ -314,8 +331,51 @@ export function SignatureManager({ workspaceId }: SignatureManagerProps) {
                     )}
                     Insérer une image
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => (showHtmlImport ? setShowHtmlImport(false) : openHtmlImport())}
+                  >
+                    <Code2 className="h-3 w-3 mr-1" />
+                    Importer du HTML
+                  </Button>
                 </div>
               </div>
+
+              {showHtmlImport && (
+                <div className="space-y-2 bg-purple-50 border border-purple-200 rounded-md p-3">
+                  <p className="text-xs text-purple-700">
+                    Collez le code HTML d&apos;une signature existante (ex: exportée depuis Gmail,
+                    Outlook ou un générateur de signature) — remplace le contenu ci-dessous.
+                  </p>
+                  <Textarea
+                    value={htmlImportValue}
+                    onChange={(e) => setHtmlImportValue(e.target.value)}
+                    rows={6}
+                    className="text-xs font-mono bg-white border-purple-200"
+                    placeholder='<table><tr><td><img src="..."/></td></tr></table>'
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => setShowHtmlImport(false)}
+                    >
+                      Annuler
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-7 text-xs bg-purple-600 hover:bg-purple-700"
+                      onClick={applyHtmlImport}
+                    >
+                      Appliquer
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               <div
                 ref={attachContentRef}
                 contentEditable
