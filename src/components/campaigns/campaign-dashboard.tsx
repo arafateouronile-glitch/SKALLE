@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Calendar,
 } from "lucide-react";
 import {
   getCampaigns,
@@ -33,8 +34,13 @@ import {
   personalizeCampaign,
   launchCampaign,
   pauseCampaign,
+  cancelScheduledLaunch,
 } from "@/actions/campaigns";
+import { removeProspectFromCampaign } from "@/actions/sequences";
+import { getWorkspaceSignature } from "@/actions/workspace";
 import { toast } from "sonner";
+import { ScheduleLaunchDialog } from "./schedule-launch-dialog";
+import { StepPreviewDialog } from "./step-preview-dialog";
 
 interface CampaignDashboardProps {
   workspaceId: string;
@@ -87,9 +93,26 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedDetail, setExpandedDetail] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [scheduleDialogCampaignId, setScheduleDialogCampaignId] = useState<string | null>(null);
+  const [workspaceSignature, setWorkspaceSignature] = useState<string | null>(null);
+  const [editingStep, setEditingStep] = useState<{
+    seq: { prospect?: { name?: string | null } };
+    step: {
+      id: string;
+      stepNumber: number;
+      subject: string | null;
+      content: string;
+      status: string;
+      error?: string | null;
+    };
+  } | null>(null);
 
   useEffect(() => {
     loadCampaigns();
+    getWorkspaceSignature(workspaceId).then((result) => {
+      if (result.success) setWorkspaceSignature(result.signature ?? null);
+    });
   }, []);
 
   const loadCampaigns = async () => {
@@ -168,6 +191,49 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
       toast.error("Erreur");
     } finally {
       setActionLoading(null);
+    }
+  };
+
+  const handleCancelSchedule = async (campaignId: string) => {
+    setActionLoading(campaignId);
+    try {
+      const result = await cancelScheduledLaunch(campaignId);
+      if (result.success) {
+        toast.success("Programmation annulée");
+        loadCampaigns();
+      } else {
+        toast.error(result.error || "Erreur");
+      }
+    } catch {
+      toast.error("Erreur");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRemoveProspect = async (seq: {
+    id: string;
+    prospect?: { name?: string };
+  }) => {
+    if (!confirm(`Retirer ${seq.prospect?.name || "ce prospect"} de cette campagne ?`)) {
+      return;
+    }
+    setRemovingId(seq.id);
+    try {
+      const result = await removeProspectFromCampaign(seq.id);
+      if (result.success) {
+        toast.success("Prospect retiré de la campagne");
+        if (expandedId) {
+          const detail = await getCampaignDetail(expandedId);
+          if (detail.success && detail.data) setExpandedDetail(detail.data);
+        }
+      } else {
+        toast.error(result.error || "Erreur");
+      }
+    } catch {
+      toast.error("Erreur");
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -282,6 +348,16 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                       {campaign.pausedReason}
                     </p>
                   )}
+                  {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date() && (
+                    <p className="mt-1.5 flex items-center gap-1 text-xs text-indigo-600">
+                      <Calendar className="h-3 w-3" />
+                      Programmée pour le{" "}
+                      {new Date(campaign.scheduledAt).toLocaleString("fr-FR", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -303,19 +379,44 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                     </Button>
                   )}
                   {(campaign.status === "READY" || campaign.status === "PAUSED") && (
-                    <Button
-                      size="sm"
-                      className="bg-green-600 hover:bg-green-700 text-xs"
-                      onClick={() => handleLaunch(campaign.id)}
-                      disabled={actionLoading === campaign.id}
-                    >
-                      {actionLoading === campaign.id ? (
-                        <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                    <>
+                      <Button
+                        size="sm"
+                        className="bg-green-600 hover:bg-green-700 text-xs"
+                        onClick={() => handleLaunch(campaign.id)}
+                        disabled={actionLoading === campaign.id}
+                      >
+                        {actionLoading === campaign.id ? (
+                          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                        ) : (
+                          <Play className="h-3 w-3 mr-1" />
+                        )}
+                        {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date()
+                          ? "Lancer maintenant"
+                          : "Lancer"}
+                      </Button>
+                      {campaign.scheduledAt && new Date(campaign.scheduledAt) > new Date() ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-gray-300 text-xs"
+                          onClick={() => handleCancelSchedule(campaign.id)}
+                          disabled={actionLoading === campaign.id}
+                        >
+                          Annuler la programmation
+                        </Button>
                       ) : (
-                        <Play className="h-3 w-3 mr-1" />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-gray-300 text-xs"
+                          onClick={() => setScheduleDialogCampaignId(campaign.id)}
+                        >
+                          <Calendar className="h-3 w-3 mr-1" />
+                          Programmer
+                        </Button>
                       )}
-                      Lancer
-                    </Button>
+                    </>
                   )}
                   {campaign.status === "SENDING" && (
                     <Button
@@ -401,15 +502,36 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
                                 ? "bg-gray-300"
                                 : "bg-yellow-500";
                             return (
-                              <div
+                              <button
                                 key={s.id || s.stepNumber}
-                                className={`w-6 h-6 rounded-full ${stepColor} flex items-center justify-center text-xs text-gray-900 font-medium`}
-                                title={s.error ? `Étape ${s.stepNumber}: ${s.error}` : `Étape ${s.stepNumber}: ${s.status}`}
+                                type="button"
+                                onClick={() => setEditingStep({ seq, step: s })}
+                                className={`w-6 h-6 rounded-full ${stepColor} flex items-center justify-center text-xs text-gray-900 font-medium cursor-pointer hover:opacity-80 transition-opacity`}
+                                title={s.error ? `Étape ${s.stepNumber}: ${s.error}` : `Étape ${s.stepNumber}: ${s.status} — cliquer pour voir l'email`}
                               >
                                 {s.stepNumber}
-                              </div>
+                              </button>
                             );
                           })}
+                          {!seq.removedAt ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-red-500 hover:text-red-600 hover:bg-red-500/10 h-7 px-2"
+                              disabled={removingId === seq.id}
+                              onClick={() => handleRemoveProspect(seq)}
+                            >
+                              {removingId === seq.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                "Retirer"
+                              )}
+                            </Button>
+                          ) : (
+                            <Badge className="bg-gray-400/20 text-gray-500 border-gray-500/30 text-xs">
+                              Retiré
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -420,6 +542,31 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
           </Card>
         );
       })}
+
+      {scheduleDialogCampaignId && (
+        <ScheduleLaunchDialog
+          campaignId={scheduleDialogCampaignId}
+          open={!!scheduleDialogCampaignId}
+          onOpenChange={(v) => !v && setScheduleDialogCampaignId(null)}
+          onScheduled={loadCampaigns}
+        />
+      )}
+
+      {editingStep && (
+        <StepPreviewDialog
+          step={editingStep.step}
+          prospectName={editingStep.seq.prospect?.name}
+          signature={workspaceSignature}
+          open={!!editingStep}
+          onOpenChange={(v) => !v && setEditingStep(null)}
+          onSaved={async () => {
+            if (expandedId) {
+              const detail = await getCampaignDetail(expandedId);
+              if (detail.success && detail.data) setExpandedDetail(detail.data);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

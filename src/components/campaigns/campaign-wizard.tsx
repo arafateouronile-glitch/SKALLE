@@ -45,6 +45,7 @@ import {
   Paperclip,
   X,
   FileText,
+  Send,
 } from "lucide-react";
 import {
   createCampaign,
@@ -52,9 +53,11 @@ import {
   getDefaultTemplates,
   getSmtpConfigs,
   generateCampaignTemplatesFromGoal,
+  sendTestCampaignEmail,
 } from "@/actions/campaigns";
 import { toast } from "sonner";
 import { CREDIT_COSTS } from "@/lib/credits";
+import { SmtpConfigForm } from "@/components/campaigns/smtp-config-form";
 
 interface Prospect {
   id: string;
@@ -69,6 +72,10 @@ interface StepTemplate {
   subject: string;
   content: string;
   delayDays: number;
+  // Surcharge optionnelle (minutes) — cf. SequenceStep.delayMinutes. Absent
+  // par défaut, les templates restent en jours tant qu'on ne choisit pas une
+  // autre unité dans le sélecteur de délai.
+  delayMinutes?: number;
 }
 
 interface CampaignWizardProps {
@@ -122,10 +129,13 @@ export function CampaignWizard({
   const [previewData, setPreviewData] = useState<
     Array<{ subject: string; content: string; score: number }>
   >([]);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [sendingTestIndex, setSendingTestIndex] = useState<number | null>(null);
 
   // Step 4: Confirmation
   const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [smtpVerified, setSmtpVerified] = useState(false);
+  const [smtpDialogOpen, setSmtpDialogOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -157,6 +167,9 @@ export function CampaignWizard({
       setSmtpConfigured(true);
       const defaultConfig = result.data.find((c: any) => c.isDefault) || result.data[0];
       setSmtpVerified(defaultConfig.isVerified);
+    }
+    if (result.userEmail) {
+      setTestEmailTo((prev) => prev || result.userEmail!);
     }
   };
 
@@ -194,10 +207,47 @@ export function CampaignWizard({
     }
   };
 
-  const updateTemplate = (index: number, field: keyof StepTemplate, value: string | number) => {
+  const updateTemplate = (
+    index: number,
+    field: keyof StepTemplate,
+    value: string | number | undefined
+  ) => {
     setStepTemplates((prev) =>
       prev.map((t, i) => (i === index ? { ...t, [field]: value } : t))
     );
+  };
+
+  type DelayUnit = "minutes" | "heures" | "jours";
+
+  // Dérivé de delayMinutes/delayDays plutôt qu'un état séparé — évite toute
+  // désynchronisation entre l'unité affichée et la valeur réellement stockée.
+  const getDelayDisplay = (template: StepTemplate): { amount: number; unit: DelayUnit } => {
+    if (template.delayMinutes != null) {
+      if (template.delayMinutes >= 60 && template.delayMinutes % 60 === 0) {
+        return { amount: template.delayMinutes / 60, unit: "heures" };
+      }
+      return { amount: template.delayMinutes, unit: "minutes" };
+    }
+    return { amount: template.delayDays, unit: "jours" };
+  };
+
+  const handleDelayAmountChange = (index: number, amount: number) => {
+    const unit = getDelayDisplay(stepTemplates[index]).unit;
+    if (unit === "jours") updateTemplate(index, "delayDays", amount);
+    else if (unit === "heures") updateTemplate(index, "delayMinutes", amount * 60);
+    else updateTemplate(index, "delayMinutes", amount);
+  };
+
+  const handleDelayUnitChange = (index: number, unit: DelayUnit) => {
+    const { amount } = getDelayDisplay(stepTemplates[index]);
+    if (unit === "jours") {
+      updateTemplate(index, "delayDays", amount);
+      updateTemplate(index, "delayMinutes", undefined);
+    } else if (unit === "heures") {
+      updateTemplate(index, "delayMinutes", amount * 60);
+    } else {
+      updateTemplate(index, "delayMinutes", amount);
+    }
   };
 
   const insertVariable = (index: number, field: "subject" | "content", variable: string) => {
@@ -223,7 +273,8 @@ export function CampaignWizard({
         workspaceId,
         prospectId,
         template,
-        personalizationMode
+        personalizationMode,
+        campaignGoal
       );
       if (result.success && result.data) {
         previews.push(result.data);
@@ -236,6 +287,28 @@ export function CampaignWizard({
     setIsPreviewing(false);
   };
 
+  const handleSendTest = async (index: number) => {
+    const preview = previewData[index];
+    if (!preview || !testEmailTo.trim()) return;
+    setSendingTestIndex(index);
+    try {
+      const result = await sendTestCampaignEmail(workspaceId, {
+        to: testEmailTo.trim(),
+        subject: preview.subject,
+        content: preview.content,
+      });
+      if (result.success) {
+        toast.success(`Email de test envoyé à ${testEmailTo.trim()}`);
+      } else {
+        toast.error(result.error || "Échec de l'envoi du test");
+      }
+    } catch {
+      toast.error("Erreur lors de l'envoi du test");
+    } finally {
+      setSendingTestIndex(null);
+    }
+  };
+
   const handleCreate = async () => {
     setIsCreating(true);
     try {
@@ -244,6 +317,7 @@ export function CampaignWizard({
         prospectIds: [...selectedProspectIds],
         stepTemplates,
         personalizationMode,
+        goal: campaignGoal,
         autoLaunch: true, // enchaîne personnalisation + envoi en tâche de fond, sans quitter cette page
       });
 
@@ -620,18 +694,26 @@ export function CampaignWizard({
                         <Input
                           type="number"
                           min={1}
-                          max={30}
-                          value={template.delayDays}
+                          max={getDelayDisplay(template).unit === "jours" ? 30 : 999}
+                          value={getDelayDisplay(template).amount}
                           onChange={(e) =>
-                            updateTemplate(
-                              index,
-                              "delayDays",
-                              parseInt(e.target.value) || 1
-                            )
+                            handleDelayAmountChange(index, parseInt(e.target.value) || 1)
                           }
                           className="w-16 h-7 text-xs bg-gray-200 border-gray-400"
                         />
-                        <span className="text-xs text-gray-500">jours</span>
+                        <Select
+                          value={getDelayDisplay(template).unit}
+                          onValueChange={(v) => handleDelayUnitChange(index, v as DelayUnit)}
+                        >
+                          <SelectTrigger className="w-24 h-7 text-xs bg-gray-200 border-gray-400">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-white border-gray-200">
+                            <SelectItem value="minutes">minutes</SelectItem>
+                            <SelectItem value="heures">heures</SelectItem>
+                            <SelectItem value="jours">jours</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     )}
                   </div>
@@ -719,6 +801,19 @@ export function CampaignWizard({
               </Button>
             </div>
 
+            {previewData.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Label className="text-xs whitespace-nowrap">Envoyer un test à :</Label>
+                <Input
+                  type="email"
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="vous@exemple.com"
+                  className="h-8 text-xs bg-gray-100 border-gray-300"
+                />
+              </div>
+            )}
+
             {previewData.length > 0 ? (
               <div className="space-y-3">
                 {previewData.map((preview, index) => (
@@ -733,6 +828,20 @@ export function CampaignWizard({
                             Score: {preview.score}/100
                           </Badge>
                         )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 text-xs ml-auto"
+                          disabled={!testEmailTo.trim() || sendingTestIndex === index}
+                          onClick={() => handleSendTest(index)}
+                        >
+                          {sendingTestIndex === index ? (
+                            <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                          ) : (
+                            <Send className="h-3 w-3 mr-1" />
+                          )}
+                          Envoyer un test
+                        </Button>
                       </div>
                       <div className="text-sm font-medium text-gray-900">
                         Objet : {preview.subject}
@@ -845,18 +954,44 @@ export function CampaignWizard({
                 ) : (
                   <>
                     <AlertTriangle className="h-5 w-5 text-red-400" />
-                    <div>
+                    <div className="flex-1">
                       <div className="text-sm font-medium text-red-400">
                         SMTP non configuré
                       </div>
                       <div className="text-xs text-red-400/70">
-                        Configurez votre SMTP dans l'onglet dédié avant de créer la campagne
+                        Configurez votre SMTP pour pouvoir créer la campagne
                       </div>
                     </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-red-300 text-red-700 hover:bg-red-50"
+                      onClick={() => setSmtpDialogOpen(true)}
+                    >
+                      Configurer maintenant
+                    </Button>
                   </>
                 )}
               </CardContent>
             </Card>
+
+            <Dialog
+              open={smtpDialogOpen}
+              onOpenChange={(open) => {
+                setSmtpDialogOpen(open);
+                if (!open) checkSmtp();
+              }}
+            >
+              <DialogContent className="bg-white border-gray-200 max-w-3xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle className="text-gray-900">Configurer un compte d&apos;envoi</DialogTitle>
+                  <DialogDescription className="text-gray-500">
+                    Nécessaire pour envoyer cette campagne — tu pourras revenir ici une fois configuré.
+                  </DialogDescription>
+                </DialogHeader>
+                <SmtpConfigForm workspaceId={workspaceId} />
+              </DialogContent>
+            </Dialog>
 
             <div className="flex items-center gap-2 text-xs text-gray-9000">
               <Info className="h-3 w-3" />

@@ -11,10 +11,13 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { personalizeEmail } from "@/lib/email/personalize-email";
+import { personalizeEmail, buildProductContext } from "@/lib/email/personalize-email";
 import { type StepTemplate } from "@/lib/email/template-personalization";
 import { useCredits } from "@/lib/credits";
 import type { ResearchResult } from "@/lib/prospection/email-personalization";
+import { prefetchLinkedInPosts } from "@/lib/prospection/linkedin-posts-batch";
+import { prefetchLinkedInProfiles } from "@/lib/prospection/linkedin-profile-batch";
+import { getRelevantSectorNews } from "@/lib/services/sales/sector-signals";
 
 const PERSONALIZE_BATCH_CONCURRENCY = 3;
 
@@ -37,6 +40,7 @@ interface PersonalizeTask {
     industry: string | null;
     location: string | null;
     linkedInUrl: string | null;
+    enrichmentData?: unknown;
   };
   template: StepTemplate;
 }
@@ -115,7 +119,7 @@ export async function personalizeCampaignCore(
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: campaign.workspaceId },
-      select: { userId: true },
+      select: { userId: true, name: true, brandVoice: true, signature: true },
     });
 
     // Récupérer la config SMTP : campagne-spécifique ou default du workspace
@@ -128,8 +132,9 @@ export async function personalizeCampaignCore(
     const sender = {
       name: smtpConfig?.fromName || "Équipe",
       email: smtpConfig?.fromEmail || "",
-      company: "Skalle",
+      company: workspace?.name || "Équipe",
     };
+    const ourOffer = buildProductContext(workspace?.brandVoice, campaign.goal);
 
     await prisma.emailCampaign.update({
       where: { id: campaignId },
@@ -147,8 +152,37 @@ export async function personalizeCampaignCore(
       }
     }
 
+    // Prospects avec email d'abord — tri stable (préserve l'ordre relatif),
+    // sans lui les prospects sans email (qui échoueront silencieusement à
+    // l'envoi) consomment des crédits/temps de personnalisation IA avant ceux
+    // réellement exploitables.
+    tasks.sort((a, b) => (b.prospect.email ? 1 : 0) - (a.prospect.email ? 1 : 0));
+
     let personalized = 0;
     let creditsExhausted = false;
+
+    // Préchargement par lots des signaux LinkedIn réels (posts + profil
+    // complet) et de la veille sectorielle OF/Qualiopi — UNE FOIS par cycle
+    // de campagne, dédupliqué par prospect (pas par tâche : un prospect avec
+    // 3 steps ne doit déclencher qu'un seul run Apify, pas 3). Uniquement en
+    // mode "ai" — le mode template ne doit jamais consommer de budget Apify.
+    const uniqueProspectsById = new Map<string, PersonalizeTask["prospect"]>();
+    for (const t of tasks) uniqueProspectsById.set(t.prospect.id, t.prospect);
+    const uniqueProspects = [...uniqueProspectsById.values()];
+
+    const [linkedInPostsCache, linkedInProfileCache, sectorNews] =
+      mode === "ai"
+        ? await Promise.all([
+            prefetchLinkedInPosts(uniqueProspects).catch(() => new Map()),
+            prefetchLinkedInProfiles(
+              uniqueProspects.map((p) => ({
+                ...p,
+                enrichmentData: p.enrichmentData as Record<string, unknown> | null,
+              }))
+            ).catch(() => new Map()),
+            getRelevantSectorNews(2).catch(() => []),
+          ])
+        : [new Map(), new Map(), []];
 
     // Un seul cache pour tout le cycle : sans lui, la recherche prospect
     // (LinkedIn + Serper) serait refaite une fois par step au lieu d'une fois
@@ -176,7 +210,18 @@ export async function personalizeCampaignCore(
           }
 
           try {
-            const result = await personalizeEmail({ prospect: task.prospect, stepTemplate: task.template, mode, sender, researchCache });
+            const result = await personalizeEmail({
+              prospect: task.prospect,
+              stepTemplate: task.template,
+              mode,
+              sender,
+              ourOffer,
+              signature: workspace?.signature,
+              researchCache,
+              linkedInPostsCache,
+              linkedInProfileCache,
+              sectorNews,
+            });
             await prisma.sequenceStep.update({
               where: { id: task.stepId },
               data: {
@@ -252,20 +297,28 @@ export async function launchCampaignCore(
       data: { status: "PENDING", error: null },
     });
 
-    // Activer les séquences et passer en SENDING
+    // Activer les séquences et passer en SENDING — sauf celles retirées
+    // individuellement (`removedAt`), qu'un simple relancement de la
+    // campagne ne doit pas réactiver.
     await prisma.outreachSequence.updateMany({
-      where: { campaignId },
+      where: { campaignId, removedAt: null },
       data: { isActive: true },
     });
 
     await prisma.emailCampaign.update({
       where: { id: campaignId },
-      data: { status: "SENDING" },
+      data: { status: "SENDING", scheduledAt: null },
     });
 
     // Déclencher l'envoi via Inngest
     try {
       const { inngest } = await import("@/inngest/client");
+      // Lancement manuel/auto d'une campagne qui attendait son heure
+      // programmée : annule le run en sommeil (step.sleepUntil) pour éviter
+      // un double lancement si l'heure programmée arrive après coup.
+      if (campaign.scheduledAt) {
+        await inngest.send({ name: "campaign/launch.cancelled", data: { campaignId } }).catch(() => {});
+      }
       await inngest.send({
         name: "campaign/launch",
         data: { campaignId },

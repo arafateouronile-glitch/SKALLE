@@ -9,6 +9,7 @@ import {
   launchCampaignFn,
   scheduleNextCampaignSteps,
 } from "./functions/campaign-sender";
+import { scheduledCampaignLaunch } from "./functions/scheduled-campaign-launch";
 import { checkRepliesForAllWorkspaces } from "./functions/reply-checker";
 import {
   pollMetaEngagement,
@@ -58,6 +59,7 @@ import { fuseProspectSignals } from "./functions/signal-fusion";
 import { enrichWarmLeadsNightly } from "./functions/warm-lead-enrichment";
 import { resolveRadarDecisionMakersNightly } from "./functions/resolve-radar-decision-makers";
 import { syncQualiopiRegistryWeekly, syncQualiopiRegistryManual } from "./functions/sync-qualiopi-registry";
+import { syncSectorSignalsDaily, syncSectorSignalsManual } from "./functions/sync-sector-signals";
 import { personalizeAndLaunchCampaign } from "./functions/personalize-and-launch-campaign";
 import { csoAgentWeeklyLearn } from "./functions/cso-learning";
 
@@ -71,6 +73,7 @@ export const functions = [
   retryFailedSteps,
   launchCampaignFn,
   scheduleNextCampaignSteps,
+  scheduledCampaignLaunch,
   checkRepliesForAllWorkspaces,
   // Meta Social Prospector
   pollMetaEngagement,
@@ -153,6 +156,8 @@ export const functions = [
   // Qualiopi Radar — sync hebdomadaire du registre Organismes de Formation
   syncQualiopiRegistryWeekly,
   syncQualiopiRegistryManual,
+  syncSectorSignalsDaily,
+  syncSectorSignalsManual,
   // Campagnes goskalle — personnalisation IA + lancement automatique en tâche de fond
   personalizeAndLaunchCampaign,
   // Goskalle — boucle d'apprentissage CSO hebdomadaire

@@ -87,7 +87,15 @@ export default auth(async (req) => {
   }
 
   // ── Rate limiting : API générale ────────────────────────────────────────
-  if (pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/")) {
+  // `/api/inngest` exclu : canal interne authentifié par Inngest (callbacks
+  // d'exécution de steps) — un batch un peu volumineux dépasse vite 60 req/min
+  // depuis une seule IP, faisant échouer les runs via notre propre limiteur
+  // plutôt que via un vrai abus. Inngest gère déjà sa concurrence/ses retries.
+  if (
+    pathname.startsWith("/api/") &&
+    !pathname.startsWith("/api/auth/") &&
+    pathname !== "/api/inngest"
+  ) {
     const result = await checkApiRateLimit(ip);
     if (!result.success) return rateLimitResponse(result.reset);
   }

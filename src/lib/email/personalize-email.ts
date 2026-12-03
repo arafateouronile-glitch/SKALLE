@@ -10,6 +10,9 @@ import {
   type StepTemplate,
 } from "./template-personalization";
 import type { ResearchResult } from "@/lib/prospection/email-personalization";
+import type { LinkedInPostSignal } from "@/lib/prospection/linkedin-posts-batch";
+import type { LinkedInProfileSignal } from "@/lib/prospection/linkedin-profile-batch";
+import type { SectorSignal } from "@prisma/client";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 📊 TYPES
@@ -31,9 +34,18 @@ export interface PersonalizeParams {
   mode: "ai" | "template";
   sender: { name: string; email: string; company: string };
   ourOffer?: string;
+  /** `workspace.signature` — déjà configurable et utilisée pour les messages
+   * CSO (LinkedIn/email), jamais branchée ici jusqu'ici : les emails de
+   * campagne ne se signaient que d'un prénom nu, sans bloc de signature. */
+  signature?: string | null;
   /** Mémoïsation de la recherche prospect partagée entre les appels d'un même
    * cycle de personnalisation — cf. `email-personalization.ts`. */
   researchCache?: Map<string, Promise<ResearchResult>>;
+  /** Préchargés une fois par cycle de campagne (pas par step/appel) — cf.
+   * `campaign-lifecycle.ts`. */
+  linkedInPostsCache?: Map<string, LinkedInPostSignal[]>;
+  linkedInProfileCache?: Map<string, LinkedInProfileSignal>;
+  sectorNews?: SectorSignal[];
 }
 
 export interface PersonalizedResult {
@@ -51,6 +63,49 @@ export function hasAIPersonalization(): boolean {
   return !!(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY);
 }
 
+/**
+ * Ajoute le bloc de signature du workspace à la fin du contenu HTML — même
+ * convention que `cso-agent.ts` pour les messages LinkedIn/email CSO
+ * (signature en texte brut, ajoutée telle quelle plutôt que laissée à l'IA,
+ * pour garantir qu'elle ressorte exactement comme configurée).
+ */
+function appendSignature(content: string, signature?: string | null): string {
+  if (!signature?.trim()) return content;
+  return `${content}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 🏷️ CONTEXTE PRODUIT — Brand Voice + but de la campagne
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Construit le texte de contexte produit injecté comme `ourOffer` dans la
+ * personnalisation IA — sans lui, le prompt ne contient aucune information
+ * sur ce que l'entreprise vend réellement, et l'IA invente un pitch
+ * générique. Lit défensivement `workspace.brandVoice` (clés `offer`,
+ * `uniqueValue`, `targetResult`, `productFeatures`, `socialProof` — cf.
+ * `brand-voice-enricher.ts`) et complète avec le but précis de cette
+ * campagne (déjà demandé obligatoirement dans le wizard).
+ */
+export function buildProductContext(
+  brandVoice: unknown,
+  campaignGoal?: string | null
+): string {
+  const bv = (brandVoice ?? {}) as Record<string, unknown>;
+  const lines = [
+    bv.offer ? `Offre : ${bv.offer}` : null,
+    bv.uniqueValue ? `Valeur unique : ${bv.uniqueValue}` : null,
+    bv.targetResult ? `Résultat client recherché : ${bv.targetResult}` : null,
+    Array.isArray(bv.productFeatures) && bv.productFeatures.length > 0
+      ? `Fonctionnalités clés : ${bv.productFeatures.join(", ")}`
+      : null,
+    bv.socialProof ? `Preuve sociale : ${bv.socialProof}` : null,
+    campaignGoal?.trim() ? `But précis de cette campagne : ${campaignGoal.trim()}` : null,
+  ].filter(Boolean);
+
+  return lines.length > 0 ? lines.join("\n") : "nos services";
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 🎯 DISPATCHER
 // ═══════════════════════════════════════════════════════════════════════════
@@ -58,7 +113,18 @@ export function hasAIPersonalization(): boolean {
 export async function personalizeEmail(
   params: PersonalizeParams
 ): Promise<PersonalizedResult> {
-  const { prospect, stepTemplate, mode, sender, ourOffer, researchCache } = params;
+  const {
+    prospect,
+    stepTemplate,
+    mode,
+    sender,
+    ourOffer,
+    signature,
+    researchCache,
+    linkedInPostsCache,
+    linkedInProfileCache,
+    sectorNews,
+  } = params;
 
   // Mode AI : tenter la personnalisation OpenAI
   if (mode === "ai" && hasAIPersonalization()) {
@@ -85,12 +151,16 @@ export async function personalizeEmail(
         sequenceStep: stepTemplate.stepNumber,
         ourOffer: ourOffer || "nos services",
         ourCompany: sender.company,
+        senderName: sender.name,
         researchCache,
+        linkedInPostsCache,
+        linkedInProfileCache,
+        sectorNews,
       });
 
       return {
         subject: result.subject,
-        content: result.content,
+        content: appendSignature(result.content, signature),
         personalizationScore: result.personalizationScore,
         mode: "ai",
       };
@@ -113,7 +183,7 @@ export async function personalizeEmail(
 
   return {
     subject,
-    content,
+    content: appendSignature(content, signature),
     personalizationScore: score,
     mode: "template",
   };

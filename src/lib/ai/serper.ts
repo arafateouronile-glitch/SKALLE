@@ -113,6 +113,70 @@ export async function searchGoogleMaps(
   return data.places || [];
 }
 
+export interface SerperNewsResult {
+  title: string;
+  link: string;
+  snippet?: string;
+  date?: string;
+}
+
+interface SerperNewsResponse {
+  news: SerperNewsResult[];
+}
+
+export async function searchGoogleNews(
+  query: string,
+  num: number = 5
+): Promise<SerperNewsResult[]> {
+  const response = await fetch("https://google.serper.dev/news", {
+    method: "POST",
+    headers: {
+      "X-API-KEY": process.env.SERPER_API_KEY || "",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ q: query, num, gl: "fr", hl: "fr" }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Serper News API error: ${response.statusText}`);
+  }
+
+  const data: SerperNewsResponse = await response.json();
+  return data.news || [];
+}
+
+export interface SerperReview {
+  rating?: number;
+  snippet?: string;
+  user?: { name?: string };
+  date?: string;
+}
+
+/**
+ * Endpoint non documenté publiquement côté Serper (aucune page produit
+ * "Reviews" trouvée sur serper.dev au moment de l'écriture) — tenté ici
+ * quand même puisqu'il réutilise la même clé API déjà configurée ; renvoie
+ * `null` si l'endpoint n'existe pas/échoue, auquel cas l'appelant doit
+ * dégrader proprement (aucun fallback payant n'est branché derrière).
+ */
+export async function searchGoogleReviews(placeId: string): Promise<SerperReview[] | null> {
+  try {
+    const response = await fetch("https://google.serper.dev/reviews", {
+      method: "POST",
+      headers: {
+        "X-API-KEY": process.env.SERPER_API_KEY || "",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ placeId, gl: "fr", hl: "fr" }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data.reviews ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getTopPagesForDomain(
   domain: string
 ): Promise<SerperResult[]> {

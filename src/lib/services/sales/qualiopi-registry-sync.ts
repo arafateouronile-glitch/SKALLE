@@ -24,7 +24,13 @@ const CSV_URL =
 // Fallback : redirection stable côté data.gouv.fr si l'URL directe change.
 const CSV_URL_FALLBACK = "https://www.data.gouv.fr/api/1/datasets/r/ac59a0f5-fa83-4b82-bf12-3c5806d4f19f";
 
-const UPSERT_CONCURRENCY = 20;
+// `connection_limit=1` (PgBouncer, cf. prisma.ts) rend la concurrence inutile
+// ici — tout se sérialise de toute façon sur l'unique connexion. Une valeur
+// > 1 empile juste plusieurs requêtes d'un coup dans la file d'attente de
+// Prisma, faisant patienter (jusqu'au timeout) tout autre job qui tente de
+// passer entre deux pendant que ce sync tourne (observé : hubspot-sync et
+// linkedin-engagement-poller en P2024 "connection pool timeout").
+const UPSERT_CONCURRENCY = 1;
 
 interface QualiopiCsvRow {
   denomination?: string;

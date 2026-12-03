@@ -119,6 +119,9 @@ export interface StepTemplate {
   subject: string;
   content: string;
   delayDays: number;
+  // Surcharge optionnelle (minutes) — cf. SequenceStep.delayMinutes dans
+  // schema.prisma. Absent par défaut : les templates générés restent en jours.
+  delayMinutes?: number;
 }
 
 export function getDefaultCampaignTemplates(stepCount: 2 | 3): StepTemplate[] {
