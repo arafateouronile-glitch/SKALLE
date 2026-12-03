@@ -628,6 +628,12 @@ ${sequenceStep === 1 ? `
 - CTA léger seulement si étape 6-7
 ` : ""}
 
+**FORMAT (aéré, jamais un bloc compact) :**
+- Chaque <p> = UNE SEULE idée, 1 à 2 phrases MAX — jamais un paragraphe de 3+ phrases
+- Prénom seul sur sa propre ligne ("<p>Stephane,</p>"), jamais fusionné avec la phrase suivante
+- Formule de politesse ("Cordialement,") dans son propre <p>, séparé du corps
+- Plusieurs <p> courts valent toujours mieux qu'un <p> long — c'est ce qui rend l'email agréable à lire sur mobile
+
 **RÈGLES TOP 1%:**
 1. ✅ PERSONNALISATION VISIBLE DÈS LA PREMIÈRE LIGNE
 2. ✅ VALEUR AVANT TOUT (jamais de pitch avant valeur)

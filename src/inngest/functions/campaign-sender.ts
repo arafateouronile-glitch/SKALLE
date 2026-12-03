@@ -15,6 +15,7 @@ import {
   incrementSmtpWarmupCounter,
 } from "@/actions/warmup";
 import { checkAndApplyBounceGuard } from "@/lib/email/campaign-lifecycle";
+import { ensureParagraphSpacing } from "@/lib/email/personalize-email";
 
 function injectEmailExtras(html: string, stepId: string, prospectId: string): string {
   const baseUrl = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "";
@@ -26,8 +27,11 @@ function injectEmailExtras(html: string, stepId: string, prospectId: string): st
   const unsubLink = `\n<div style="text-align:center;margin-top:24px;font-size:11px;color:#9ca3af;">` +
     `<a href="${unsubUrl}" style="color:#9ca3af;text-decoration:underline;">Se désinscrire</a></div>`;
   const extras = pixel + unsubLink;
-  if (html.includes("</body>")) return html.replace("</body>", `${extras}</body>`);
-  return html + extras;
+  // Normalise l'espacement même pour un contenu généré avant ce correctif
+  // (déjà en base, pas encore envoyé) — pas seulement les nouvelles générations.
+  const spaced = ensureParagraphSpacing(html);
+  if (spaced.includes("</body>")) return spaced.replace("</body>", `${extras}</body>`);
+  return spaced + extras;
 }
 
 /**
@@ -447,7 +451,7 @@ export const scheduleNextCampaignSteps = inngest.createFunction(
           fromName: smtpConfig.fromName,
           to: followup.sequence.prospect.email!,
           subject: followup.subject || "",
-          html: followup.content,
+          html: ensureParagraphSpacing(followup.content),
         });
 
         transporter.close();

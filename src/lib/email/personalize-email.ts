@@ -74,6 +74,28 @@ function appendSignature(content: string, signature?: string | null): string {
   return `${content}<br/>${signature.trim()}`;
 }
 
+/**
+ * Garantit un espacement vertical visible entre paragraphes dans un VRAI
+ * client mail. Notre aperçu interne (step-preview-dialog) rend ce même HTML
+ * via une classe Tailwind `prose`, qui ajoute ses propres marges — un email
+ * envoyé n'a aucune feuille de style, et des clients comme Outlook ignorent
+ * (ou réduisent fortement) la marge par défaut d'un <p> sans style inline,
+ * donnant un texte collé malgré un rendu "aéré" dans notre aperçu. Injecte
+ * la marge directement dans l'attribut style de chaque <p>, sans écraser un
+ * style ou une marge déjà présents (ex: contenu importé).
+ */
+export function ensureParagraphSpacing(html: string): string {
+  return html.replace(/<p((?:\s[^>]*)?)>/gi, (full, attrs: string) => {
+    const styleMatch = attrs.match(/style\s*=\s*(["'])([\s\S]*?)\1/i);
+    if (styleMatch) {
+      if (/margin/i.test(styleMatch[2])) return full;
+      const newStyle = `${styleMatch[2].trim().replace(/;?$/, ";")}margin:0 0 16px 0;`;
+      return `<p${attrs.replace(styleMatch[0], `style=${styleMatch[1]}${newStyle}${styleMatch[1]}`)}>`;
+    }
+    return `<p${attrs} style="margin:0 0 16px 0">`;
+  });
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 🏷️ CONTEXTE PRODUIT — Brand Voice + but de la campagne
 // ═══════════════════════════════════════════════════════════════════════════
@@ -160,7 +182,7 @@ export async function personalizeEmail(
 
       return {
         subject: result.subject,
-        content: appendSignature(result.content, signature),
+        content: appendSignature(ensureParagraphSpacing(result.content), signature),
         personalizationScore: result.personalizationScore,
         mode: "ai",
       };
@@ -183,7 +205,7 @@ export async function personalizeEmail(
 
   return {
     subject,
-    content: appendSignature(content, signature),
+    content: appendSignature(ensureParagraphSpacing(content), signature),
     personalizationScore: score,
     mode: "template",
   };
