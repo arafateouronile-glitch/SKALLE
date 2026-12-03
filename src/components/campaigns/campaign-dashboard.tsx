@@ -37,7 +37,7 @@ import {
   cancelScheduledLaunch,
 } from "@/actions/campaigns";
 import { removeProspectFromCampaign } from "@/actions/sequences";
-import { getWorkspaceSignature } from "@/actions/workspace";
+import { listSignatures } from "@/actions/signatures";
 import { toast } from "sonner";
 import { ScheduleLaunchDialog } from "./schedule-launch-dialog";
 import { StepPreviewDialog } from "./step-preview-dialog";
@@ -95,7 +95,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [scheduleDialogCampaignId, setScheduleDialogCampaignId] = useState<string | null>(null);
-  const [workspaceSignature, setWorkspaceSignature] = useState<string | null>(null);
+  const [defaultSignature, setDefaultSignature] = useState<string | null>(null);
   const [editingStep, setEditingStep] = useState<{
     seq: { prospect?: { name?: string | null } };
     step: {
@@ -110,8 +110,8 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
 
   useEffect(() => {
     loadCampaigns();
-    getWorkspaceSignature(workspaceId).then((result) => {
-      if (result.success) setWorkspaceSignature(result.signature ?? null);
+    listSignatures(workspaceId).then((result) => {
+      if (result.success) setDefaultSignature(result.data?.find((s) => s.isDefault)?.content ?? null);
     });
   }, []);
 
@@ -556,7 +556,7 @@ export function CampaignDashboard({ workspaceId }: CampaignDashboardProps) {
         <StepPreviewDialog
           step={editingStep.step}
           prospectName={editingStep.seq.prospect?.name}
-          signature={workspaceSignature}
+          signature={expandedDetail?.signature?.content ?? defaultSignature}
           open={!!editingStep}
           onOpenChange={(v) => !v && setEditingStep(null)}
           onSaved={async () => {

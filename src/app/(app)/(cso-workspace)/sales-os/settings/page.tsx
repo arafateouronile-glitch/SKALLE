@@ -20,7 +20,7 @@ import {
 import Link from "next/link";
 import { CalendarLinkForm } from "@/components/modules/calendar-link-form";
 import { ProfileForm } from "@/components/modules/settings/profile-form";
-import { SignatureForm } from "@/components/modules/settings/signature-form";
+import { SignatureManager } from "@/components/modules/settings/signature-manager";
 import { SmtpConfigForm } from "@/components/campaigns/smtp-config-form";
 import { ChromeExtensionCard } from "@/components/modules/cso/chrome-extension-card";
 import { CompetitorWatchCard } from "@/components/modules/cso/competitor-watch-card";
@@ -62,7 +62,6 @@ export default async function SalesSettingsPage() {
           hasCsoAccess: true,
           calendarLink: true,
           brandVoice: true,
-          signature: true,
           extensionTokens: {
             select: { token: true },
             orderBy: { createdAt: "desc" },
@@ -217,12 +216,7 @@ export default async function SalesSettingsPage() {
       )}
 
       {/* Signature */}
-      {workspace && (
-        <SignatureForm
-          workspaceId={workspace.id}
-          initial={workspace.signature ?? null}
-        />
-      )}
+      {workspace && <SignatureManager workspaceId={workspace.id} />}
 
       {/* Extension Chrome */}
       {workspace && (

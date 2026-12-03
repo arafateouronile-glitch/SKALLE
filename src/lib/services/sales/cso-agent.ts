@@ -15,6 +15,29 @@ import { warmSignalLabel } from "@/lib/services/social/prospector";
 import { generateCsoMessages, buildBrandContext } from "@/lib/prospection/message-generator";
 import { FAR_FUTURE } from "@/lib/services/smart-sequence-processor";
 import { getApolloApiKey, apolloEnrichPerson } from "@/lib/services/apollo-client";
+import type { CsoPerformanceInsights } from "@/lib/services/sales/cso-learning";
+import { signatureToPlainText } from "@/lib/email/signature";
+
+/** Sous 3 exécutions, le taux de succès est trop bruité pour être actionnable. */
+const MIN_SAMPLE_SIZE_FOR_FEEDBACK = 3;
+
+/**
+ * Résume les résultats réels des décisions CSO passées (cso-learning.ts) pour
+ * les injecter dans le prompt — permet à l'agent de prioriser les types qui
+ * convertissent le mieux plutôt que de suivre des règles 100% statiques.
+ */
+function buildCsoPerformanceSummary(bv: Record<string, unknown>): string | null {
+  const insights = bv.csoPerformanceInsights as CsoPerformanceInsights | undefined;
+  if (!insights?.sampleSizeByType) return null;
+
+  const lines = Object.entries(insights.sampleSizeByType)
+    .filter(([, count]) => count >= MIN_SAMPLE_SIZE_FOR_FEEDBACK)
+    .map(([type, count]) => `${type} → ${insights.successRateByType[type]}% de succès (${count} exécutions)`);
+
+  if (lines.length === 0) return null;
+
+  return `## Performance réelle des 30 derniers jours\n${lines.join("\n")}\nPriorise les types de décision qui convertissent le mieux quand plusieurs actions sont possibles pour un même prospect.`;
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -351,6 +374,21 @@ export type CsoProgressEvent =
   | { step: "personalize_start"; meta: { count: number } }
   | { step: "personalize_done" };
 
+/**
+ * Au-delà de ce nombre de décisions déjà PENDING, l'agent arrête de proposer —
+ * un backlog non traité de 180 décisions sur EduZen (accumulé sur 8 semaines,
+ * rythme de revue réel ~1-2/jour) a montré que générer sans regarder le
+ * backlog existant produit une file ingérable. Calibré large (rythme de
+ * revue réaliste sur quelques jours ouvrés), pas serré au rythme observé.
+ */
+const MAX_PENDING_BACKLOG = 20;
+const CSO_ACTION_TYPES_FOR_BACKLOG: CsoActionType[] = [
+  "CSO_LAUNCH_LINKEDIN",
+  "CSO_LAUNCH_EMAIL",
+  "CSO_FOLLOWUP",
+  "CSO_STALE_REJECT",
+];
+
 export async function generateCsoDecisions(
   obs: PipelineObservation,
   workspaceId: string,
@@ -360,13 +398,25 @@ export async function generateCsoDecisions(
     obs.highScoreNew.length + obs.stagnantContacted.length + obs.staleProspects.length;
   if (total === 0) return [];
 
-  const [workspace, personas] = await Promise.all([
+  const pendingBacklog = await prisma.agentDecision.count({
+    where: { workspaceId, status: "PENDING", actionType: { in: CSO_ACTION_TYPES_FOR_BACKLOG } },
+  });
+  if (pendingBacklog >= MAX_PENDING_BACKLOG) {
+    console.warn(
+      `[CSO Agent] Backlog déjà à ${pendingBacklog} (seuil ${MAX_PENDING_BACKLOG}) pour ${workspaceId} — génération sautée ce cycle`
+    );
+    return [];
+  }
+  // Dégressif plutôt que tout-ou-rien : la marge restante borne le nombre de nouvelles décisions
+  // (plafonné à 15 dans tous les cas — qualité sur quantité, cf. prompt).
+  const maxNewDecisions = Math.min(15, MAX_PENDING_BACKLOG - pendingBacklog);
+
+  const [workspace, personas, defaultSignature] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: workspaceId },
       select: {
         name: true,
         brandVoice: true,
-        signature: true,
         user: { select: { plan: true } },
       },
     }),
@@ -375,7 +425,14 @@ export async function generateCsoDecisions(
       select: { name: true, raw: true },
       take: 3,
     }),
+    prisma.emailSignature.findFirst({
+      where: { workspaceId, isDefault: true },
+      select: { content: true },
+    }),
   ]);
+  // Canaux texte brut (LinkedIn / email CSO) — la signature est stockée en
+  // HTML (peut contenir des <img>), convertie ici une seule fois.
+  const signaturePlainText = defaultSignature ? signatureToPlainText(defaultSignature.content) : "";
 
   const plan = workspace?.user?.plan ?? "AGENCY";
   const budgetCheck = await checkBudget(workspaceId, "cso_agent_analyze", "claude-sonnet-4-6", plan);
@@ -386,6 +443,7 @@ export async function generateCsoDecisions(
 
   const bv = (workspace?.brandVoice ?? {}) as Record<string, unknown>;
   const brand = buildBrandContext(workspace?.name ?? "Skalle", bv);
+  const performanceSummary = buildCsoPerformanceSummary(bv);
 
   // ── Step A: Research high-score prospects in parallel ──────────────────────
   const prospectInputs: ProspectInput[] = obs.highScoreNew.map((p) => ({
@@ -443,7 +501,7 @@ ${obs.stagnantContacted.map((p) =>
 ${obs.staleProspects.map((p) =>
     `- ${p.name} | ${p.company} | ${p.daysSinceContact}j sans activité | id: ${p.id}`
   ).join("\n")}
-
+${performanceSummary ? `\n${performanceSummary}\n` : ""}
 Priorise en premier les prospects avec un 🎯 signal entrant (ils ont initié le contact — vue de profil, engagement, follow) : c'est un signal d'achat plus fort qu'un déclencheur externe. Priorise ensuite les SIGNALS firmographiques (🔥 levée, 💼 recrutement, 🆕 changement de poste).
 Génère les décisions. Les messages seront personnalisés séparément.
 `;
@@ -468,7 +526,7 @@ Génère les décisions. Les messages seront personnalisés séparément.
   let decisions: CsoDecisionDraft[] = [];
   try {
     const parsed = JSON.parse(clean) as CsoDecisionDraft[];
-    decisions = Array.isArray(parsed) ? parsed.slice(0, 15) : [];
+    decisions = Array.isArray(parsed) ? parsed.slice(0, maxNewDecisions) : [];
   } catch {
     return [];
   }
@@ -550,7 +608,7 @@ Génère les décisions. Les messages seront personnalisés séparément.
             trackSpend(workspaceId, "cso_message_generation"),
             trackSpend(workspaceId, "cso_message_generation"),
           ]).catch(() => undefined);
-          const sig = workspace?.signature ? `\n\n${workspace.signature}` : "";
+          const sig = signaturePlainText ? `\n\n${signaturePlainText}` : "";
           return {
             ...d,
             actionData: {
@@ -563,13 +621,13 @@ Génère les décisions. Les messages seront personnalisés séparément.
           };
 
         } else if (d.actionType === "CSO_LAUNCH_EMAIL") {
-          const sig = workspace?.signature ? `\n\n${workspace.signature}` : "";
+          const sig = signaturePlainText ? `\n\n${signaturePlainText}` : "";
           const msg = await generateCsoMessages(profile, research, brand, "EMAIL");
           await trackSpend(workspaceId, "cso_message_generation").catch(() => undefined);
           return { ...d, actionData: { ...d.actionData, subject: msg.subject, content: msg.content + sig, _angle: msg.angle } };
 
         } else if (d.actionType === "CSO_FOLLOWUP") {
-          const sig = workspace?.signature ? `\n\n${workspace.signature}` : "";
+          const sig = signaturePlainText ? `\n\n${signaturePlainText}` : "";
           const lastMsg = "lastMessage" in prospectData ? (prospectData.lastMessage ?? undefined) : undefined;
           const channel = "channel" in prospectData ? (prospectData.channel as "EMAIL" | "LINKEDIN" | "FOLLOWUP") : "EMAIL";
           const msg = await generateCsoMessages(profile, research, brand, channel === "LINKEDIN" ? "LINKEDIN" : "FOLLOWUP", lastMsg);

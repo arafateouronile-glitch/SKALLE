@@ -75,7 +75,7 @@ export function StepPreviewDialog({
     if (!signature || !contentRef.current) return;
     const current = contentRef.current.innerHTML;
     if (current.includes(signature)) return;
-    contentRef.current.innerHTML = `${current}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`;
+    contentRef.current.innerHTML = `${current}<br/>${signature.trim()}`;
   };
 
   const handleSave = async () => {

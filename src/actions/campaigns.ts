@@ -344,6 +344,7 @@ export async function createCampaign(
      * sache ce que cette campagne cherche à accomplir, cf. `buildProductContext`. */
     goal?: string;
     smtpConfigId?: string;
+    signatureId?: string;
     /** Enchaîne automatiquement personnalisation + lancement en tâche de
      * fond (événement `campaign/personalize-and-launch`) une fois la
      * campagne créée — défaut `true`, c'est ce que `CampaignWizard` attend
@@ -381,6 +382,7 @@ export async function createCampaign(
         goal: data.goal || null,
         workspaceId,
         smtpConfigId: data.smtpConfigId || null,
+        signatureId: data.signatureId || null,
         stepTemplates: data.stepTemplates as any,
         personalizationMode: data.personalizationMode,
         totalProspects: prospects.length,
@@ -482,6 +484,7 @@ export async function getCampaignDetail(
             steps: { orderBy: { stepNumber: "asc" } },
           },
         },
+        signature: { select: { content: true } },
       },
     });
 
@@ -641,7 +644,8 @@ export async function previewPersonalization(
   prospectId: string,
   stepTemplate: StepTemplate,
   mode: "ai" | "template",
-  campaignGoal?: string
+  campaignGoal?: string,
+  signatureId?: string
 ): Promise<{ success: boolean; data?: { subject: string; content: string; score: number }; error?: string }> {
   try {
     const session = await requireAuth();
@@ -666,9 +670,12 @@ export async function previewPersonalization(
       }
     }
 
-    const smtpConfig = await prisma.smtpConfig.findFirst({
-      where: { workspaceId, isDefault: true },
-    });
+    const [smtpConfig, signature] = await Promise.all([
+      prisma.smtpConfig.findFirst({ where: { workspaceId, isDefault: true } }),
+      signatureId
+        ? prisma.emailSignature.findUnique({ where: { id: signatureId }, select: { content: true } })
+        : prisma.emailSignature.findFirst({ where: { workspaceId, isDefault: true }, select: { content: true } }),
+    ]);
 
     const sender = {
       name: smtpConfig?.fromName || "Équipe",
@@ -682,7 +689,7 @@ export async function previewPersonalization(
       mode,
       sender,
       ourOffer: buildProductContext(workspace.brandVoice, campaignGoal),
-      signature: workspace.signature,
+      signature: signature?.content,
     });
 
     return {

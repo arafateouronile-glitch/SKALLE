@@ -58,6 +58,7 @@ import {
 import { toast } from "sonner";
 import { CREDIT_COSTS } from "@/lib/credits";
 import { SmtpConfigForm } from "@/components/campaigns/smtp-config-form";
+import { listSignatures } from "@/actions/signatures";
 
 interface Prospect {
   id: string;
@@ -120,6 +121,8 @@ export function CampaignWizard({
   const [stepTemplates, setStepTemplates] = useState<StepTemplate[]>([]);
   const [personalizationMode, setPersonalizationMode] = useState<"template" | "ai">("template");
   const [hasAI, setHasAI] = useState(false);
+  const [signatures, setSignatures] = useState<Array<{ id: string; name: string; isDefault: boolean }>>([]);
+  const [signatureId, setSignatureId] = useState<string>("");
 
   // Step 2: Attachments
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
@@ -141,6 +144,7 @@ export function CampaignWizard({
     if (open) {
       loadDefaults();
       checkSmtp();
+      checkSignatures();
     }
   }, [open]);
 
@@ -170,6 +174,15 @@ export function CampaignWizard({
     }
     if (result.userEmail) {
       setTestEmailTo((prev) => prev || result.userEmail!);
+    }
+  };
+
+  const checkSignatures = async () => {
+    const result = await listSignatures(workspaceId);
+    if (result.success && result.data) {
+      setSignatures(result.data);
+      const defaultSig = result.data.find((s) => s.isDefault);
+      if (defaultSig) setSignatureId((prev) => prev || defaultSig.id);
     }
   };
 
@@ -274,7 +287,8 @@ export function CampaignWizard({
         prospectId,
         template,
         personalizationMode,
-        campaignGoal
+        campaignGoal,
+        signatureId || undefined
       );
       if (result.success && result.data) {
         previews.push(result.data);
@@ -318,6 +332,7 @@ export function CampaignWizard({
         stepTemplates,
         personalizationMode,
         goal: campaignGoal,
+        signatureId: signatureId || undefined,
         autoLaunch: true, // enchaîne personnalisation + envoi en tâche de fond, sans quitter cette page
       });
 
@@ -563,6 +578,27 @@ export function CampaignWizard({
                     <SelectItem value="ai" disabled={!hasAI}>
                       AI (GPT-4) {!hasAI && "- Clé API requise"}
                     </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2 flex-1 min-w-[180px]">
+                <Label>Signature</Label>
+                <Select
+                  value={signatureId || "none"}
+                  onValueChange={(v) => setSignatureId(v === "none" ? "" : v)}
+                >
+                  <SelectTrigger className="bg-gray-100 border-gray-300">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border-gray-200">
+                    <SelectItem value="none">Aucune</SelectItem>
+                    {signatures.map((sig) => (
+                      <SelectItem key={sig.id} value={sig.id}>
+                        {sig.name}
+                        {sig.isDefault ? " (défaut)" : ""}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

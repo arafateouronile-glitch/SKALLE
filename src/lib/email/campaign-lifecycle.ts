@@ -117,10 +117,21 @@ export async function personalizeCampaignCore(
       return { success: false, error: "Campagne non trouvée" };
     }
 
-    const workspace = await prisma.workspace.findUnique({
-      where: { id: campaign.workspaceId },
-      select: { userId: true, name: true, brandVoice: true, signature: true },
-    });
+    const [workspace, signature] = await Promise.all([
+      prisma.workspace.findUnique({
+        where: { id: campaign.workspaceId },
+        select: { userId: true, name: true, brandVoice: true },
+      }),
+      campaign.signatureId
+        ? prisma.emailSignature.findUnique({
+            where: { id: campaign.signatureId },
+            select: { content: true },
+          })
+        : prisma.emailSignature.findFirst({
+            where: { workspaceId: campaign.workspaceId, isDefault: true },
+            select: { content: true },
+          }),
+    ]);
 
     // Récupérer la config SMTP : campagne-spécifique ou default du workspace
     const smtpConfig = campaign.smtpConfigId
@@ -216,7 +227,7 @@ export async function personalizeCampaignCore(
               mode,
               sender,
               ourOffer,
-              signature: workspace?.signature,
+              signature: signature?.content,
               researchCache,
               linkedInPostsCache,
               linkedInProfileCache,

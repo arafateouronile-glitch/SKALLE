@@ -82,7 +82,6 @@ model Workspace {
   stripeConnected           Boolean                    @default(false)
   onboardingStep            Int                        @default(1)
   calendarLink              String?
-  signature                 String?
   agentDecisions            AgentDecision[]
   autopilotConfig           AutopilotConfig?
   batchJobs                 BatchJob[]
@@ -107,6 +106,7 @@ model Workspace {
   scrapedAds                ScrapedAd[]
   skalleApiKeys             SkalleApiKey[]
   smtpConfigs               SmtpConfig[]
+  signatures                EmailSignature[]
   socialInteractions        SocialInteraction[]
   webhookEndpoints          WebhookEndpoint[]
   mcpServerConfigs          MCPServerConfig[]
@@ -677,6 +677,21 @@ model SmtpConfig {
   @@index([workspaceId])
 }
 
+model EmailSignature {
+  id          String          @id @default(cuid())
+  workspaceId String
+  name        String
+  // HTML sanitizé côté client (contentEditable) — peut contenir des <img>.
+  content     String
+  isDefault   Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  campaigns   EmailCampaign[]
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
 model EmailCampaign {
   id                  String               @id @default(cuid())
   name                String
@@ -709,12 +724,15 @@ model EmailCampaign {
   updatedAt           DateTime             @updatedAt
   smtpConfigId        String?
   smtpConfig          SmtpConfig?          @relation(fields: [smtpConfigId], references: [id])
+  signatureId         String?
+  signature           EmailSignature?      @relation(fields: [signatureId], references: [id])
   sequences           OutreachSequence[]
   attachments         CampaignAttachment[]
 
   @@index([workspaceId])
   @@index([status])
   @@index([smtpConfigId])
+  @@index([signatureId])
 }
 
 model CampaignAttachment {

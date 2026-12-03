@@ -13,6 +13,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { generateCsoMessages, buildBrandContext } from "@/lib/prospection/message-generator";
 import { researchProspect } from "@/lib/prospection/prospect-researcher";
+import { signatureToPlainText } from "@/lib/email/signature";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -29,9 +30,14 @@ export async function POST(req: NextRequest) {
 
   const ws = await prisma.workspace.findFirst({
     where: { id: workspaceId, userId: session.user.id },
-    select: { id: true, name: true, brandVoice: true, signature: true },
+    select: { id: true, name: true, brandVoice: true },
   });
   if (!ws) return NextResponse.json({ error: "Workspace non trouvé" }, { status: 403 });
+
+  const defaultSignature = await prisma.emailSignature.findFirst({
+    where: { workspaceId, isDefault: true },
+    select: { content: true },
+  });
 
   const decision = await prisma.agentDecision.findFirst({
     where: { id: decisionId, workspaceId, status: "PENDING" },
@@ -106,7 +112,8 @@ export async function POST(req: NextRequest) {
     linkedInUrl: prospect.linkedInUrl ?? undefined,
   };
 
-  const sig = ws.signature ? `\n\n${ws.signature}` : "";
+  const signaturePlainText = defaultSignature ? signatureToPlainText(defaultSignature.content) : "";
+  const sig = signaturePlainText ? `\n\n${signaturePlainText}` : "";
 
   let newActionData: Record<string, unknown> = { ...data };
 

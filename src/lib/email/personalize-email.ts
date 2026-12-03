@@ -34,9 +34,8 @@ export interface PersonalizeParams {
   mode: "ai" | "template";
   sender: { name: string; email: string; company: string };
   ourOffer?: string;
-  /** `workspace.signature` — déjà configurable et utilisée pour les messages
-   * CSO (LinkedIn/email), jamais branchée ici jusqu'ici : les emails de
-   * campagne ne se signaient que d'un prénom nu, sans bloc de signature. */
+  /** HTML de la signature choisie pour la campagne (ou la signature par
+   * défaut du workspace) — cf. `EmailSignature`, `campaign-lifecycle.ts`. */
   signature?: string | null;
   /** Mémoïsation de la recherche prospect partagée entre les appels d'un même
    * cycle de personnalisation — cf. `email-personalization.ts`. */
@@ -64,14 +63,15 @@ export function hasAIPersonalization(): boolean {
 }
 
 /**
- * Ajoute le bloc de signature du workspace à la fin du contenu HTML — même
- * convention que `cso-agent.ts` pour les messages LinkedIn/email CSO
- * (signature en texte brut, ajoutée telle quelle plutôt que laissée à l'IA,
- * pour garantir qu'elle ressorte exactement comme configurée).
+ * Ajoute le bloc de signature (HTML, potentiellement avec <img>) à la fin du
+ * contenu — ajoutée telle quelle plutôt que laissée à l'IA, pour garantir
+ * qu'elle ressorte exactement comme configurée. Pas de wrapper <p> autour :
+ * le contenu est déjà du HTML structuré (sorti d'un contentEditable), un
+ * second niveau de bloc autour casse le rendu dans certains clients mail.
  */
 function appendSignature(content: string, signature?: string | null): string {
   if (!signature?.trim()) return content;
-  return `${content}\n<p>${signature.trim().replace(/\n/g, "<br/>")}</p>`;
+  return `${content}<br/>${signature.trim()}`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

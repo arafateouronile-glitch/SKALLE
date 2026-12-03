@@ -15,6 +15,7 @@ import { getUserWorkspace } from "@/actions/leads";
 import { GoskallePersonasView } from "@/components/modules/goskalle/goskalle-personas-view";
 import { GoskalleDeliverabilityView } from "@/components/modules/goskalle/goskalle-deliverability-view";
 import { SmtpConfigForm } from "@/components/campaigns/smtp-config-form";
+import { SignatureManager } from "@/components/modules/settings/signature-manager";
 import { EmailWarmupDashboard } from "@/components/prospection/email-warmup-dashboard";
 import { DeliverabilityTab } from "@/components/modules/cso/prospection/deliverability-tab";
 
@@ -57,6 +58,10 @@ function SettingsContent() {
                 <div>
                   <h2 className="text-lg font-bold text-gray-900 mb-3">Comptes d&apos;envoi SMTP</h2>
                   <SmtpConfigForm workspaceId={workspaceId} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 mb-3">Signatures</h2>
+                  <SignatureManager workspaceId={workspaceId} />
                 </div>
                 <div>
                   <h2 className="text-lg font-bold text-gray-900 mb-3">Warmup</h2>
