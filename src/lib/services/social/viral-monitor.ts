@@ -195,26 +195,55 @@ export async function fetchApifyRunItems<T>(runId: string, limit = 50): Promise<
   }
 }
 
+// Le plan Apify du compte limite à 5 runs concurrents tous actors confondus
+// (erreur 402 "concurrent-runs-limit-exceeded" sinon) — `runApifyActor` attend
+// la fin du run (endpoint run-sync), donc la durée de l'appel HTTP correspond
+// exactement à la durée réelle d'occupation d'un slot côté Apify. Marge de 2
+// sous la limite pour laisser de la place aux runs démarrés via `startApifyRun`
+// (asynchrone, non couvert par ce sémaphore) ailleurs dans l'app.
+const APIFY_MAX_CONCURRENT_SYNC_RUNS = 3;
+let activeApifySyncRuns = 0;
+const apifySyncRunQueue: Array<() => void> = [];
+
+async function acquireApifySyncSlot(): Promise<void> {
+  if (activeApifySyncRuns < APIFY_MAX_CONCURRENT_SYNC_RUNS) {
+    activeApifySyncRuns++;
+    return;
+  }
+  await new Promise<void>((resolve) => apifySyncRunQueue.push(resolve));
+  activeApifySyncRuns++;
+}
+
+function releaseApifySyncSlot(): void {
+  activeApifySyncRuns--;
+  apifySyncRunQueue.shift()?.();
+}
+
 export async function runApifyActor<T>(actorId: string, input: unknown): Promise<T[]> {
   const token = process.env.APIFY_API_TOKEN;
   if (!token) throw new Error("APIFY_API_TOKEN manquant");
 
-  const runRes = await fetch(
-    `${APIFY_API_BASE}/acts/${actorId}/run-sync-get-dataset-items?token=${token}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(120_000),
+  await acquireApifySyncSlot();
+  try {
+    const runRes = await fetch(
+      `${APIFY_API_BASE}/acts/${actorId}/run-sync-get-dataset-items?token=${token}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(120_000),
+      }
+    );
+
+    if (!runRes.ok) {
+      const err = await runRes.text();
+      throw new Error(`Apify actor ${actorId} failed (${runRes.status}): ${err}`);
     }
-  );
 
-  if (!runRes.ok) {
-    const err = await runRes.text();
-    throw new Error(`Apify actor ${actorId} failed (${runRes.status}): ${err}`);
+    return (await runRes.json()) as T[];
+  } finally {
+    releaseApifySyncSlot();
   }
-
-  return runRes.json() as Promise<T[]>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
