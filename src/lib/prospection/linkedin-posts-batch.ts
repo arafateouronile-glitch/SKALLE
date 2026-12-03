@@ -47,7 +47,15 @@ function hasUsableLinkedInUrl(url?: string | null): url is string {
 function linkedInSlug(url: string | null | undefined): string | null {
   if (!url) return null;
   const match = url.match(/linkedin\.com\/in\/([^/?]+)/i);
-  return match ? match[1].toLowerCase() : null;
+  if (!match) return null;
+  // L'URL renvoyée par Apify (item.author.linkedinUrl) encode les accents
+  // (%C3%A9...) alors que le linkedInUrl stocké en base est en clair — sans
+  // décodage, deux slugs identiques ne matchent jamais pour les noms accentués.
+  try {
+    return decodeURIComponent(match[1]).toLowerCase();
+  } catch {
+    return match[1].toLowerCase();
+  }
 }
 
 function extractPostedAt(raw: RawHarvestPost): string | null {
