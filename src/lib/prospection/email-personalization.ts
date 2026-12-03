@@ -578,7 +578,7 @@ ${prospect.location ? `- Localisation: ${prospect.location}` : ""}
 - Votre prénom (VOUS, l'expéditeur — PAS le prospect) : ${signatureName}
 - ${ourOffer}
 → Chaque message doit parler de CE produit précis, jamais d'un pitch générique de prospection/vente sans rapport.
-→ Signez TOUJOURS avec "${signatureName}" (votre prénom à vous, l'expéditeur) — JAMAIS avec "${firstName}" (c'est le prénom du PROSPECT, le destinataire, pas vous).
+→ Ces infos sont pour le CONTEXTE (ton, pronoms) uniquement — NE terminez JAMAIS le message par une formule de clôture, un nom ou une société (ni "${signatureName}", ni "${firstName}" qui est le PROSPECT, ni "${ourCompany}") : une vraie signature (nom, logo, liens) est ajoutée automatiquement juste après, l'inclure vous-même la dupliquerait.
 
 **RECHERCHE:**
 ${research.icebreakerLine ? `- Accroche suggérée (déjà affinée, à réutiliser ou adapter): "${research.icebreakerLine}"` : ""}
@@ -631,8 +631,8 @@ ${sequenceStep === 1 ? `
 **FORMAT (aéré, jamais un bloc compact) :**
 - Chaque <p> = UNE SEULE idée, 1 à 2 phrases MAX — jamais un paragraphe de 3+ phrases
 - Prénom seul sur sa propre ligne ("<p>Stephane,</p>"), jamais fusionné avec la phrase suivante
-- Formule de politesse ("Cordialement,") dans son propre <p>, séparé du corps
 - Plusieurs <p> courts valent toujours mieux qu'un <p> long — c'est ce qui rend l'email agréable à lire sur mobile
+- Le message s'arrête juste après la dernière phrase/question — PAS de "Cordialement", PAS de nom, PAS de société en clôture (cf. règle ci-dessus, une vraie signature est ajoutée automatiquement)
 
 **RÈGLES TOP 1%:**
 1. ✅ PERSONNALISATION VISIBLE DÈS LA PREMIÈRE LIGNE
@@ -649,7 +649,8 @@ ${sequenceStep === 1 ? `
 ❌ Lien trop tôt dans la séquence
 ❌ Message trop long
 ❌ Multiple CTAs
-❌ Signer avec "${firstName}" (le prénom du PROSPECT) — l'email part en VOTRE nom à vous, signez "${signatureName}"
+❌ Ajouter une formule de clôture/signature ("Cordialement, ${signatureName}", nom, société) — une vraie signature est toujours ajoutée automatiquement après, ne la dupliquez jamais
+❌ Signer avec "${firstName}" (le prénom du PROSPECT) s'il fallait vraiment en ajouter une — mais il ne faut jamais en ajouter
 
 ${previousEmails.length > 0 ? `
 **HISTORIQUE:**
@@ -922,9 +923,6 @@ function generateFallbackEmail(
 <p>En tant que ${jobTitle}, vous faites probablement face à ${research.painPoints[0] || "des défis de croissance"}.</p>
 
 <p>J'aimerais partager avec vous un insight concret sur ce sujet. Seriez-vous ouvert à échanger quelques minutes cette semaine ?</p>
-
-<p>Cordialement,<br>
-L'équipe ${input.ourCompany}</p>
 ${footer}`;
   } else if (sequenceStep === 2) {
     const insight = research.companyNews[0]
@@ -940,9 +938,6 @@ ${footer}`;
 <p>${research.socialProof.length > 0 ? `Des équipes similaires (${research.socialProof.slice(0, 2).join(", ")}) ont résolu ce problème avec des résultats mesurables.` : "Des entreprises de votre secteur ont résolu ce problème avec des résultats mesurables."}</p>
 
 <p>Pensez-vous que cela pourrait être pertinent pour ${prospect.company} ?</p>
-
-<p>Cordialement,<br>
-L'équipe ${input.ourCompany}</p>
 ${footer}`;
   } else {
     return `
@@ -956,9 +951,6 @@ ${footer}`;
 <p>Seriez-vous disponible pour un échange de 15 minutes afin de voir si cela correspond à vos enjeux actuels ?</p>
 
 <p>Sinon, répondez simplement "Pas maintenant" et je n'insisterai pas.</p>
-
-<p>Cordialement,<br>
-L'équipe ${input.ourCompany}</p>
 ${footer}`;
   }
 }
