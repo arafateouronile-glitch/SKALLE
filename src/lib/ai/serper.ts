@@ -154,10 +154,11 @@ export interface SerperReview {
 
 /**
  * Endpoint non documenté publiquement côté Serper (aucune page produit
- * "Reviews" trouvée sur serper.dev au moment de l'écriture) — tenté ici
- * quand même puisqu'il réutilise la même clé API déjà configurée ; renvoie
- * `null` si l'endpoint n'existe pas/échoue, auquel cas l'appelant doit
- * dégrader proprement (aucun fallback payant n'est branché derrière).
+ * "Reviews" trouvée sur serper.dev), mais confirmé fonctionnel par un test
+ * réel (placeId FormatIOB, 2026-12-03) — renvoie `rating`/`snippet`/`user.name`
+ * comme typé ci-dessus. Renvoie `null` si l'appel échoue (ex. clé invalide,
+ * crédits épuisés), auquel cas l'appelant doit dégrader proprement (aucun
+ * fallback payant n'est branché derrière).
  */
 export async function searchGoogleReviews(placeId: string): Promise<SerperReview[] | null> {
   try {
