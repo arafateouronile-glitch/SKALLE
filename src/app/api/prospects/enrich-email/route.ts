@@ -1,7 +1,7 @@
 /**
  * POST /api/prospects/enrich-email
  *
- * Cherche l'email d'un prospect via Apollo (LinkedIn URL → name+company fallback).
+ * Cherche l'email d'un prospect via Dropcontact (prénom + nom + société).
  * Met à jour le prospect en DB si trouvé.
  *
  * Body: { prospectId }
@@ -10,10 +10,12 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { apolloEnrichPerson, getApolloApiKey } from "@/lib/services/apollo-client";
+import { enrichWithDropcontact } from "@/lib/prospection/auto-enrichment";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+// Dropcontact (soumission + polling) peut prendre jusqu'à ~30s, contre une
+// réponse quasi instantanée pour Apollo — marge portée à 45s en conséquence.
+export const maxDuration = 45;
 
 export async function POST(req: NextRequest) {
   const session = await auth();
@@ -45,40 +47,43 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, email: prospect.email, alreadyHad: true });
   }
 
-  const apiKey = await getApolloApiKey(prospect.workspaceId);
-  if (!apiKey) return NextResponse.json({ error: "Clé Apollo non configurée" }, { status: 422 });
+  if (!process.env.DROPCONTACT_API_KEY) {
+    return NextResponse.json({ error: "Clé Dropcontact non configurée (DROPCONTACT_API_KEY)" }, { status: 422 });
+  }
 
-  const nameParts = prospect.name.trim().split(/\s+/);
-  const enriched = await apolloEnrichPerson(apiKey, {
-    linkedInUrl: prospect.linkedInUrl,
-    firstName: nameParts[0],
-    lastName: nameParts.slice(1).join(" "),
+  const enriched = await enrichWithDropcontact({
+    id: prospect.id,
+    name: prospect.name,
     company: prospect.company,
+    email: null,
+    workspaceId: prospect.workspaceId,
+    linkedInUrl: prospect.linkedInUrl,
   });
 
-  if (!enriched?.email) {
+  if (!enriched.enriched || !enriched.email) {
     return NextResponse.json({ ok: false, found: false });
   }
 
+  const emailStatus = enriched.emailVerified ? "VERIFIED" : "CATCH_ALL";
   const ed = (prospect.enrichmentData ?? {}) as Record<string, unknown>;
   await prisma.prospect.update({
     where: { id: prospectId },
     data: {
       email: enriched.email,
-      emailVerified: enriched.emailStatus === "verified",
-      emailStatus: enriched.emailStatus ?? undefined,
+      emailVerified: !!enriched.emailVerified,
+      emailStatus,
+      linkedInUrl: enriched.linkedInUrl ?? prospect.linkedInUrl,
       enrichmentData: {
         ...ed,
-        apollo: {
-          ...(ed.apollo as Record<string, unknown> | undefined ?? {}),
-          apolloId: enriched.apolloId,
+        dropcontact: {
+          ...(ed.dropcontact as Record<string, unknown> | undefined ?? {}),
           email: enriched.email,
-          emailStatus: enriched.emailStatus,
+          emailStatus,
           enrichedAt: new Date().toISOString(),
         },
       },
     },
   });
 
-  return NextResponse.json({ ok: true, found: true, email: enriched.email, emailStatus: enriched.emailStatus });
+  return NextResponse.json({ ok: true, found: true, email: enriched.email, emailStatus });
 }

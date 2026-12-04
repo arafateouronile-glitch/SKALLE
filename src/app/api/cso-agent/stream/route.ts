@@ -5,7 +5,7 @@ import {
   observePipeline,
   generateCsoDecisions,
   storeCsoDecisions,
-  autoEnrichWithApollo,
+  autoEnrichMissingEmails,
   type CsoProgressEvent,
 } from "@/lib/services/sales/cso-agent";
 
@@ -44,12 +44,12 @@ export async function POST(req: NextRequest) {
       };
 
       try {
-        // ── 0. Enrichissement Apollo (silencieux si pas de clé) ─────────────────
-        send({ type: "step", id: "enrich", status: "running", label: "Enrichissement emails Apollo…" });
-        const enriched = await autoEnrichWithApollo(workspaceId, 10);
+        // ── 0. Enrichissement emails (Serper → Dropcontact) ──────────────────────
+        send({ type: "step", id: "enrich", status: "running", label: "Enrichissement emails…" });
+        const enriched = await autoEnrichMissingEmails(workspaceId, 10);
         send({
           type: "step", id: "enrich", status: "done",
-          label: enriched > 0 ? `${enriched} email${enriched !== 1 ? "s" : ""} trouvé${enriched !== 1 ? "s" : ""} via Apollo` : "Enrichissement Apollo (aucun email manquant)",
+          label: enriched > 0 ? `${enriched} email${enriched !== 1 ? "s" : ""} trouvé${enriched !== 1 ? "s" : ""}` : "Enrichissement (aucun email manquant)",
         });
 
         // ── 1. Observe ─────────────────────────────────────────────────────────

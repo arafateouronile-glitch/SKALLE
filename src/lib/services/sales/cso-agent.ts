@@ -14,7 +14,7 @@ import { researchProspectsBatch, type ProspectInput } from "@/lib/prospection/pr
 import { warmSignalLabel } from "@/lib/services/social/prospector";
 import { generateCsoMessages, buildBrandContext } from "@/lib/prospection/message-generator";
 import { FAR_FUTURE } from "@/lib/services/smart-sequence-processor";
-import { getApolloApiKey, apolloEnrichPerson } from "@/lib/services/apollo-client";
+import { autoEnrichProspect } from "@/lib/prospection/auto-enrichment";
 import type { CsoPerformanceInsights } from "@/lib/services/sales/cso-learning";
 import { signatureToPlainText } from "@/lib/email/signature";
 
@@ -75,26 +75,27 @@ export interface PipelineObservation {
   }>;
 }
 
-// ─── Step 0: Auto-enrich avec Apollo ─────────────────────────────────────────
+// ─── Step 0: Auto-enrich (Serper → Dropcontact) ──────────────────────────────
 
 /**
- * Enrichit silencieusement les prospects sans email via Apollo avant l'analyse CSO.
+ * Enrichit silencieusement les prospects sans email avant l'analyse CSO —
+ * réutilise le waterfall unique de `auto-enrichment.ts` (Serper gratuit en
+ * premier, puis Dropcontact) plutôt qu'un appel Apollo dédié : Apollo n'est
+ * plus financé, et ce waterfall est déjà le point d'entrée standard utilisé
+ * par tous les autres canaux d'acquisition du repo.
  * Retourne le nombre de prospects enrichis.
  */
-export async function autoEnrichWithApollo(
+export async function autoEnrichMissingEmails(
   workspaceId: string,
   limit = 10
 ): Promise<number> {
-  const apiKey = await getApolloApiKey(workspaceId);
-  if (!apiKey) return 0;
-
   const prospects = await prisma.prospect.findMany({
     where: {
       workspaceId,
       status: { in: ["NEW", "RESEARCHED", "MESSAGES_GENERATED"] },
       OR: [{ email: null }, { email: { endsWith: "@discovery.skalle" } }],
     },
-    select: { id: true, name: true, company: true, linkedInUrl: true },
+    select: { id: true, name: true, company: true, jobTitle: true, linkedInUrl: true },
     orderBy: { score: "desc" },
     take: limit,
   });
@@ -103,27 +104,8 @@ export async function autoEnrichWithApollo(
 
   let enriched = 0;
   for (const p of prospects) {
-    const parts = p.name.trim().split(/\s+/);
-    const result = await apolloEnrichPerson(apiKey, {
-      linkedInUrl: p.linkedInUrl || undefined,
-      firstName: parts[0],
-      lastName: parts.slice(1).join(" "),
-      company: p.company,
-    });
-
-    if (result?.email) {
-      await prisma.prospect.update({
-        where: { id: p.id },
-        data: {
-          email: result.email,
-          emailVerified: result.emailStatus === "verified",
-          emailStatus: result.emailStatus ?? undefined,
-        },
-      });
-      enriched++;
-    }
-    // Respecter le rate limit Apollo
-    await new Promise((r) => setTimeout(r, 200));
+    const result = await autoEnrichProspect({ ...p, email: null, workspaceId });
+    if (result.enriched && result.email) enriched++;
   }
 
   return enriched;

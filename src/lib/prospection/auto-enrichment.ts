@@ -112,7 +112,7 @@ async function enrichWithSerper(
 
 // ─── Provider 2 : Dropcontact ────────────────────────────────────────────────
 
-async function enrichWithDropcontact(
+export async function enrichWithDropcontact(
   prospect: ProspectBasicInfo
 ): Promise<EnrichmentResult> {
   // Dropcontact facture le crédit même sans résultat — filtrer avant l'appel les

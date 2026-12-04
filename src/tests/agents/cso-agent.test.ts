@@ -30,9 +30,8 @@ vi.mock("@/lib/services/smart-sequence-processor", () => ({
   FAR_FUTURE: new Date("2099-01-01T00:00:00.000Z"),
 }));
 
-vi.mock("@/lib/services/apollo-client", () => ({
-  getApolloApiKey: vi.fn(),
-  apolloEnrichPerson: vi.fn(),
+vi.mock("@/lib/prospection/auto-enrichment", () => ({
+  autoEnrichProspect: vi.fn(),
 }));
 
 // ─── Fausse table Prospect + matcher Prisma minimal ───────────────────────────

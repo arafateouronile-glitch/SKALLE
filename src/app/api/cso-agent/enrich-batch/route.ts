@@ -1,11 +1,13 @@
 /**
  * POST /api/cso-agent/enrich-batch
  *
- * Enrichit automatiquement les prospects NEW sans email vérifié via Apollo.
- * Rate-limited : 8 requêtes/s max pour rester dans les limites Apollo.
+ * Enrichit automatiquement les prospects NEW sans email vérifié via Dropcontact.
+ * Traité en parallèle (Promise.all) — contrairement à Apollo (réponse quasi
+ * instantanée), chaque appel Dropcontact attend jusqu'à 30s (soumission +
+ * polling), un traitement séquentiel dépasserait largement maxDuration.
  *
  * Body: { limit?, onlyNew?, workspaceId? }
- * - limit       : max prospects à traiter (défaut 20, max 50)
+ * - limit       : max prospects à traiter (défaut 15, max 25)
  * - onlyNew     : si true, seulement status=NEW (défaut true)
  * - workspaceId : si absent, utilise le workspace de la session
  */
@@ -13,7 +15,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { apolloEnrichPerson, getApolloApiKey } from "@/lib/services/apollo-client";
+import { enrichWithDropcontact } from "@/lib/prospection/auto-enrichment";
 
 export const maxDuration = 55;
 
@@ -35,8 +37,8 @@ function computeScore(p: ScoringInput): { score: number; temperature: string } {
 
   // Email quality (0–40 pts) — most important signal
   if (p.email) {
-    if (p.emailVerified || p.emailStatus === "verified") score += 40;
-    else if (p.emailStatus === "likely to engage") score += 25;
+    if (p.emailVerified || p.emailStatus === "VERIFIED") score += 40;
+    else if (p.emailStatus === "CATCH_ALL") score += 25;
     else score += 10;
   }
 
@@ -74,12 +76,12 @@ export async function POST(req: Request) {
     workspaceId?: string;
   };
   const {
-    limit = 20,
+    limit = 15,
     onlyNew = true,
     workspaceId: bodyWorkspaceId,
   } = body;
 
-  const clampedLimit = Math.min(Math.max(1, limit), 50);
+  const clampedLimit = Math.min(Math.max(1, limit), 25);
 
   // Resolve workspace
   const workspace = await prisma.workspace.findFirst({
@@ -90,9 +92,8 @@ export async function POST(req: Request) {
   });
   if (!workspace) return NextResponse.json({ error: "Workspace introuvable" }, { status: 404 });
 
-  const apiKey = getApolloApiKey(workspace.id);
-  if (!apiKey) {
-    return NextResponse.json({ error: "Clé Apollo non configurée (APOLLO_API_KEY)" }, { status: 422 });
+  if (!process.env.DROPCONTACT_API_KEY) {
+    return NextResponse.json({ error: "Clé Dropcontact non configurée (DROPCONTACT_API_KEY)" }, { status: 422 });
   }
 
   // Find prospects to enrich
@@ -103,7 +104,8 @@ export async function POST(req: Request) {
       emailVerified: false,
       OR: [
         { email: null },
-        { emailStatus: { not: "verified" } },
+        // "verified" (historique Apollo) et "VERIFIED" (Dropcontact) coexistent.
+        { emailStatus: { notIn: ["verified", "VERIFIED"] } },
       ],
     },
     select: {
@@ -137,73 +139,66 @@ export async function POST(req: Request) {
   let hotsDetected = 0;
   let errors = 0;
 
-  // Process with rate limiting — 8 enrichments/s max
-  for (const p of prospects) {
-    try {
-      const [firstName, ...rest] = p.name.trim().split(" ");
-      const lastName = rest.join(" ");
+  // En parallèle — contrairement à Apollo (réponse quasi instantanée), chaque
+  // appel Dropcontact attend jusqu'à 30s (soumission + polling) ; un
+  // traitement séquentiel dépasserait largement maxDuration.
+  await Promise.all(
+    prospects.map(async (p) => {
+      try {
+        const result = await enrichWithDropcontact({
+          id: p.id,
+          name: p.name,
+          company: p.company,
+          jobTitle: p.jobTitle,
+          email: null,
+          workspaceId: workspace.id,
+          linkedInUrl: p.linkedInUrl,
+        });
 
-      const result = await apolloEnrichPerson(apiKey, {
-        linkedInUrl: p.linkedInUrl || null,
-        firstName,
-        lastName,
-        company: p.company,
-        email: p.email,
-      });
+        const newEmail = result.email ?? p.email;
+        const newEmailStatus = result.enriched ? (result.emailVerified ? "VERIFIED" : "CATCH_ALL") : p.emailStatus;
+        const newEmailVerified = !!result.emailVerified;
+        const newLinkedIn = result.linkedInUrl ?? p.linkedInUrl;
 
-      const newEmail = result?.email ?? p.email;
-      const newEmailStatus = result?.emailStatus ?? (p.emailStatus as "verified" | "likely to engage" | "unavailable" | null);
-      const newEmailVerified = newEmailStatus === "verified";
-      const newJobTitle = result?.title ?? p.jobTitle;
-      const newLinkedIn = result?.linkedInUrl ?? p.linkedInUrl;
-      const newLocation = result?.city
-        ? `${result.city}${result.country ? `, ${result.country}` : ""}`
-        : p.location;
-
-      const { score, temperature } = computeScore({
-        email: newEmail,
-        emailVerified: newEmailVerified,
-        emailStatus: newEmailStatus,
-        linkedInUrl: newLinkedIn ?? p.linkedInUrl,
-        jobTitle: newJobTitle,
-        company: p.company,
-        location: newLocation,
-        personaId: p.personaId,
-      });
-
-      await prisma.prospect.update({
-        where: { id: p.id },
-        data: {
-          email: newEmail ?? undefined,
+        const { score, temperature } = computeScore({
+          email: newEmail,
           emailVerified: newEmailVerified,
-          emailStatus: newEmailStatus ?? undefined,
-          jobTitle: newJobTitle ?? undefined,
+          emailStatus: newEmailStatus,
           linkedInUrl: newLinkedIn ?? p.linkedInUrl,
-          location: newLocation ?? undefined,
-          score,
-          temperature,
-          status: "RESEARCHED",
-          lastInteractionAt: new Date(),
-          enrichmentData: {
-            apollo: {
-              apolloId: result?.apolloId,
-              emailStatus: newEmailStatus,
-              enrichedAt: new Date().toISOString(),
+          jobTitle: p.jobTitle,
+          company: p.company,
+          location: p.location,
+          personaId: p.personaId,
+        });
+
+        await prisma.prospect.update({
+          where: { id: p.id },
+          data: {
+            email: newEmail ?? undefined,
+            emailVerified: newEmailVerified,
+            emailStatus: newEmailStatus ?? undefined,
+            linkedInUrl: newLinkedIn ?? p.linkedInUrl,
+            score,
+            temperature,
+            status: "RESEARCHED",
+            lastInteractionAt: new Date(),
+            enrichmentData: {
+              dropcontact: {
+                emailStatus: newEmailStatus,
+                enrichedAt: new Date().toISOString(),
+              },
             },
           },
-        },
-      });
+        });
 
-      enriched++;
-      if (newEmail && newEmailStatus !== "unavailable") emailsFound++;
-      if (temperature === "HOT") hotsDetected++;
-
-      // Rate limit: ~125ms between requests = ~8/s
-      await new Promise((r) => setTimeout(r, 130));
-    } catch {
-      errors++;
-    }
-  }
+        enriched++;
+        if (newEmail && result.enriched) emailsFound++;
+        if (temperature === "HOT") hotsDetected++;
+      } catch {
+        errors++;
+      }
+    })
+  );
 
   return NextResponse.json({
     enriched,
@@ -231,7 +226,7 @@ export async function GET() {
       workspaceId: workspace.id,
       status: "NEW",
       emailVerified: false,
-      OR: [{ email: null }, { emailStatus: { not: "verified" } }],
+      OR: [{ email: null }, { emailStatus: { notIn: ["verified", "VERIFIED"] } }],
     },
   });
 

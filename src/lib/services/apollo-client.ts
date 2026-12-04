@@ -119,48 +119,6 @@ export async function apolloPeopleSearch(
   };
 }
 
-// ─── Person Enrichment ────────────────────────────────────────────────────────
-
-/**
- * Enrichit un prospect avec son email depuis Apollo.
- * Stratégie : LinkedIn URL en premier, puis name + company en fallback.
- */
-export async function apolloEnrichPerson(
-  apiKey: string,
-  params: {
-    linkedInUrl?: string | null;
-    firstName?: string;
-    lastName?: string;
-    company?: string;
-    email?: string | null;
-  }
-): Promise<ApolloPersonResult | null> {
-  const body: Record<string, unknown> = { reveal_personal_emails: false };
-
-  if (params.linkedInUrl) {
-    body.linkedin_url = params.linkedInUrl;
-  } else if (params.firstName && params.lastName && params.company) {
-    body.first_name = params.firstName;
-    body.last_name = params.lastName;
-    body.organization_name = params.company;
-  } else if (params.email) {
-    body.email = params.email;
-  } else {
-    return null;
-  }
-
-  try {
-    const data = await apolloPost(apiKey, "/people/match", body);
-    const raw = data.person as Record<string, unknown> | null;
-    if (!raw) return null;
-    return mapPerson(raw);
-  } catch {
-    return null;
-  }
-}
-
-// ─── Account info (test + quotas) ─────────────────────────────────────────────
-
 // ─── Clé API SKALLE (env var — pas exposée aux utilisateurs) ─────────────────
 
 export function getApolloApiKey(_workspaceId?: string): string | null {
