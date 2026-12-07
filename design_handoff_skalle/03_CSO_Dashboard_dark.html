@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Skalle — CSO Command Center</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<style>
+  :root {
+    --bg: oklch(0.14 0.018 275);
+    --bg-elev: oklch(0.165 0.018 275);
+    --bg-card: oklch(0.185 0.02 275);
+    --line: oklch(0.98 0.01 275 / 0.07);
+    --line-strong: oklch(0.98 0.01 275 / 0.12);
+    --fg: oklch(0.97 0.005 275);
+    --fg-dim: oklch(0.72 0.02 275);
+    --fg-mute: oklch(0.55 0.02 275);
+
+    --accent: oklch(0.70 0.18 295);        /* violet */
+    --accent-fg: oklch(0.78 0.16 295);
+    --accent-soft: oklch(0.70 0.18 295 / 0.14);
+    --accent-line: oklch(0.70 0.18 295 / 0.35);
+    --hot: oklch(0.78 0.18 22);
+    --warm: oklch(0.78 0.16 75);
+    --cold: oklch(0.65 0.10 230);
+    --emerald: oklch(0.74 0.17 158);
+  }
+
+  html, body { background: var(--bg); }
+  body {
+    color: var(--fg);
+    font-family: 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.011em;
+    -webkit-font-smoothing: antialiased;
+  }
+  .font-display { font-family: 'Space Grotesk', system-ui, sans-serif; letter-spacing: -0.02em; }
+  .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  .ambient {
+    position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+  }
+  .ambient::before, .ambient::after {
+    content: ""; position: absolute; border-radius: 9999px; filter: blur(80px); opacity: 0.45;
+  }
+  .ambient::before {
+    width: 520px; height: 520px; left: -120px; top: -120px;
+    background: radial-gradient(circle, oklch(0.70 0.18 295 / 0.35), transparent 70%);
+  }
+  .ambient::after {
+    width: 620px; height: 620px; right: -180px; top: 200px;
+    background: radial-gradient(circle, oklch(0.78 0.18 22 / 0.18), transparent 70%);
+  }
+
+  .card {
+    background: linear-gradient(180deg, oklch(0.185 0.02 275 / 0.85), oklch(0.165 0.02 275 / 0.85));
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    backdrop-filter: blur(14px);
+  }
+  .card-soft {
+    background: oklch(0.18 0.02 275 / 0.55);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+  @keyframes pulseDot {
+    0%, 100% { box-shadow: 0 0 0 0 oklch(0.70 0.18 295 / 0.6); }
+    70% { box-shadow: 0 0 0 8px oklch(0.70 0.18 295 / 0); }
+  }
+  .pulse-dot { animation: pulseDot 1.8s ease-out infinite; }
+
+  @keyframes pulseHot {
+    0%, 100% { box-shadow: 0 0 0 0 oklch(0.78 0.18 22 / 0.6); }
+    70% { box-shadow: 0 0 0 8px oklch(0.78 0.18 22 / 0); }
+  }
+  .pulse-hot { animation: pulseHot 1.4s ease-out infinite; }
+
+  @keyframes scanLine {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(120%); }
+  }
+  .scan::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 0%, oklch(0.70 0.18 295 / 0.18) 50%, transparent 100%);
+    animation: scanLine 2.4s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .fade-up { animation: fadeUp 0.5s ease-out both; }
+
+  @keyframes radar {
+    0% { transform: scale(0.4); opacity: 0.7; }
+    100% { transform: scale(2.4); opacity: 0; }
+  }
+  .radar-ring { animation: radar 2.5s linear infinite; }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: oklch(0.3 0.02 275); border-radius: 4px; }
+
+  .bg-grid {
+    background-image:
+      linear-gradient(oklch(0.98 0.01 275 / 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, oklch(0.98 0.01 275 / 0.04) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .text-grad-violet {
+    background: linear-gradient(135deg, oklch(0.85 0.15 295), oklch(0.70 0.18 350));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+</style>
+</head>
+<body>
+  <div class="ambient"></div>
+  <div id="root" class="relative z-10"></div>
+
+  <script type="text/babel" src="tweaks-panel.jsx"></script>
+  <script type="text/babel" src="cso-dashboard.jsx"></script>
+  <script type="text/babel">
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

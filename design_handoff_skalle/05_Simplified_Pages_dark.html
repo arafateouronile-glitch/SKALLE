@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Skalle — Interface simplifiée</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<style>
+  :root {
+    --bg: oklch(0.14 0.018 260);
+    --bg-elev: oklch(0.165 0.018 260);
+    --line: oklch(0.98 0.01 260 / 0.07);
+    --line-strong: oklch(0.98 0.01 260 / 0.12);
+    --fg: oklch(0.97 0.005 260);
+    --fg-dim: oklch(0.72 0.02 260);
+    --fg-mute: oklch(0.55 0.02 260);
+    --accent: oklch(0.74 0.17 158);
+    --accent-soft: oklch(0.74 0.17 158 / 0.14);
+    --accent-line: oklch(0.74 0.17 158 / 0.35);
+    --violet: oklch(0.70 0.18 295);
+    --violet-soft: oklch(0.70 0.18 295 / 0.14);
+    --violet-line: oklch(0.70 0.18 295 / 0.35);
+    --amber: oklch(0.78 0.16 75);
+    --danger: oklch(0.78 0.18 22);
+  }
+  html, body { background: #0c0e14; }
+  body {
+    color: var(--fg);
+    font-family: 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.011em;
+    -webkit-font-smoothing: antialiased;
+  }
+  .font-display { font-family: 'Space Grotesk', system-ui, sans-serif; letter-spacing: -0.02em; }
+  .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* Artboard surface — own background; design canvas wraps it */
+  .artboard-surface {
+    background: var(--bg);
+    color: var(--fg);
+    width: 100%; height: 100%;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .card {
+    background: linear-gradient(180deg, oklch(0.185 0.02 260 / 0.85), oklch(0.165 0.02 260 / 0.85));
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .card-soft {
+    background: oklch(0.18 0.02 260 / 0.55);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+  @keyframes pulseDot {
+    0%, 100% { box-shadow: 0 0 0 0 oklch(0.74 0.17 158 / 0.6); }
+    70% { box-shadow: 0 0 0 6px oklch(0.74 0.17 158 / 0); }
+  }
+  .pulse-dot { animation: pulseDot 1.8s ease-out infinite; }
+
+  /* Subtle ambient backgrounds for artboards */
+  .ambient-emerald::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(circle at 0% 0%, oklch(0.74 0.17 158 / 0.18), transparent 50%),
+      radial-gradient(circle at 100% 100%, oklch(0.70 0.18 295 / 0.10), transparent 50%);
+  }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: oklch(0.3 0.02 260); border-radius: 4px; }
+
+  /* Hide design canvas's own scaling — we want pixel-perfect */
+</style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="simplified-shared.jsx"></script>
+  <script type="text/babel" src="simplified-pages.jsx"></script>
+  <script type="text/babel" src="simplified-pages-2.jsx"></script>
+  <script type="text/babel" src="simplified-pages-3.jsx"></script>
+  <script type="text/babel" src="simplified-app.jsx"></script>
+</body>
+</html>
