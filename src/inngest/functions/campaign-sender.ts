@@ -16,6 +16,18 @@ import {
 } from "@/actions/warmup";
 import { checkAndApplyBounceGuard } from "@/lib/email/campaign-lifecycle";
 import { ensureParagraphSpacing } from "@/lib/email/personalize-email";
+import { extractTemplateVariables } from "@/lib/email/template-personalization";
+
+/**
+ * Garde-fou : un échec de personnalisation (crédits épuisés en cours de
+ * cycle, erreur IA non rattrapée...) laisse le contenu au template brut
+ * ({firstName}, {company}...) écrit à la création du step — jamais mis à
+ * jour depuis. Sans ce contrôle, ce contenu part tel quel à un vrai
+ * prospect (déjà arrivé : cf. incident campagne EduZen, 2026-12).
+ */
+function hasUnresolvedTemplateVars(text: string): boolean {
+  return extractTemplateVariables(text).length > 0;
+}
 
 function injectEmailExtras(html: string, stepId: string, prospectId: string): string {
   const baseUrl = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "";
@@ -215,6 +227,14 @@ export const launchCampaignFn = inngest.createFunction(
       const sendResult = await step.run(
         `send-email-${sequence.prospect.id}`,
         async () => {
+          if (hasUnresolvedTemplateVars(firstStep.content) || hasUnresolvedTemplateVars(firstStep.subject || "")) {
+            await prisma.sequenceStep.update({
+              where: { id: firstStep.id },
+              data: { status: "FAILED", error: "Personnalisation incomplète — contenu brut non envoyé (variable {...} non résolue)" },
+            });
+            return { success: false, error: "Personnalisation incomplète" };
+          }
+
           const html = injectEmailExtras(firstStep.content, firstStep.id, sequence.prospect.id);
           let result: { success: boolean; error?: string; messageId?: string };
 
@@ -438,6 +458,14 @@ export const scheduleNextCampaignSteps = inngest.createFunction(
       }
 
       const result = await step.run(`send-followup-${followup.id}`, async () => {
+        if (hasUnresolvedTemplateVars(followup.content) || hasUnresolvedTemplateVars(followup.subject || "")) {
+          await prisma.sequenceStep.update({
+            where: { id: followup.id },
+            data: { status: "FAILED", error: "Personnalisation incomplète — contenu brut non envoyé (variable {...} non résolue)" },
+          });
+          return { success: false, error: "Personnalisation incomplète" };
+        }
+
         const transporter = createSmtpTransporter({
           host: smtpConfig.host,
           port: smtpConfig.port,
