@@ -215,7 +215,18 @@ export async function personalizeCampaignCore(
           if (mode === "ai" && workspace?.userId) {
             const creditResult = await useCredits(workspace.userId, "campaign_ai_personalization");
             if (!creditResult.success) {
-              creditsExhausted = true;
+              // Ne stopper TOUTE la campagne que si c'est une vraie pénurie de
+              // crédits — toute autre erreur (ex: contention transitoire sur
+              // le pooler DB, connection_limit=1 sur ce projet) ne doit faire
+              // échouer que cette tâche, pas abandonner silencieusement le
+              // reste des prospects. Incident réel (campagne EduZen, 2026-12) :
+              // 1 échec transitoire a fait avorter la personnalisation de 129
+              // prospects sur 143, sans qu'aucune erreur ne remonte nulle part.
+              if (creditResult.error?.includes("insuffisants")) {
+                creditsExhausted = true;
+              } else {
+                console.warn(`[PersonalizeCampaign] useCredits a échoué sans pénurie réelle, step ${task.stepId} ignoré:`, creditResult.error);
+              }
               return;
             }
           }
