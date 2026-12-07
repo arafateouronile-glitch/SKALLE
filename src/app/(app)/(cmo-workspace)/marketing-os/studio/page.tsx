@@ -30,6 +30,7 @@ const TEMPLATES = [
   { id: "image",    title: "Image de blog",     desc: "Visuel HD 16:9 optimisé pour article",                                   credits: 5,  icon: Image,     tab: "images"   as Tab },
   { id: "video-ads", title: "Video Ads UGC",  desc: "Avatar IA · lip-sync ultra-réaliste · TikTok / Reels / YouTube Shorts",  credits: 21, icon: Video,     tab: "images"   as Tab, href: "/marketing-os/studio/video-ads" },
   { id: "persons",   title: "Personnages",    desc: "Créez Jean, Noellie… importez ou générez leurs photos dans toutes les scènes UGC", credits: 0, icon: Users, tab: "images" as Tab, href: "/marketing-os/studio/persons" },
+  { id: "static-ads", title: "Pubs Statiques", desc: "Pinterest → copy IA → pub générée par GPT", credits: 5, icon: Image, tab: "images" as Tab, href: "/marketing-os/studio/static-ads" },
 ];
 
 type Creation = {

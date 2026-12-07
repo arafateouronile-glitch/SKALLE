@@ -75,6 +75,13 @@ type VideoAdStatus =
 
 type Phase = "idle" | "uploading" | "ready" | "generating" | "done" | "failed";
 
+interface PinterestResult {
+  imageUrl: string;
+  thumbnailUrl: string;
+  title: string;
+  pinUrl: string;
+}
+
 const VOICES = [
   { id: "nova", label: "Nova", desc: "Féminine, chaleureuse", emoji: "👩" },
   { id: "alloy", label: "Alloy", desc: "Neutre, professionnelle", emoji: "🎙️" },
@@ -303,17 +310,21 @@ export default function VideoAdsPage() {
   const pollStartRef = useRef(0);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const screenRecordingInputRef = useRef<HTMLInputElement>(null);
+  const pinterestInputRef = useRef<HTMLInputElement>(null);
   const resumeApplied = useRef(false);
 
-  // Load avatar library once on mount
-  useEffect(() => {
+  const refreshAvatarLibrary = () =>
     fetch("/api/video-ads/avatars")
       .then((r) => r.json())
       .then((data: { avatars?: AvatarAsset[] }) => {
         if (data.avatars) setAvatarLibrary(data.avatars);
       })
-      .catch(() => {})
-      .finally(() => setLoadingAvatars(false));
+      .catch(() => {});
+
+  // Load avatar library once on mount
+  useEffect(() => {
+    refreshAvatarLibrary().finally(() => setLoadingAvatars(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Pre-fill form when ?resume=jobId is present (from gallery "Réutiliser" button)
@@ -723,6 +734,90 @@ export default function VideoAdsPage() {
     setError("Génération annulée.");
   }
 
+  async function handleFaceSwap() {
+    if (!jobId || (!pinterestFile && !selectedPinterestUrl) || isSwapping) return;
+    setIsSwapping(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("jobId", jobId);
+      if (pinterestFile) {
+        fd.append("pinterestFile", pinterestFile);
+      } else if (selectedPinterestUrl) {
+        fd.append("pinterestImageUrl", selectedPinterestUrl);
+      }
+      const res = await fetch("/api/video-ads/face-swap", { method: "POST", body: fd });
+      const data = (await res.json()) as { previewUrl?: string; error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Erreur lors du face swap.");
+        return;
+      }
+      setSwappedPreviewUrl(data.previewUrl!);
+      setAvatarPreview(data.previewUrl!);
+      if (videoModel === "KLING") setVideoModel("SEEDANCE");
+      void refreshAvatarLibrary();
+    } catch {
+      setError("Erreur réseau lors du face swap.");
+    } finally {
+      setIsSwapping(false);
+    }
+  }
+
+  async function handlePinterestSearch() {
+    const q = pinterestQuery.trim();
+    if (!q || isSearchingPinterest) return;
+    setIsSearchingPinterest(true);
+    setPinterestResults([]);
+    setSelectedPinterestUrl(null);
+    setPinterestPreview(null);
+    setPinterestFile(null);
+    setSwappedPreviewUrl(null);
+    try {
+      const res = await fetch("/api/video-ads/pinterest-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = (await res.json()) as { results?: PinterestResult[]; error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Erreur lors de la recherche Pinterest.");
+        return;
+      }
+      setPinterestResults(data.results ?? []);
+    } catch {
+      setError("Erreur réseau lors de la recherche Pinterest.");
+    } finally {
+      setIsSearchingPinterest(false);
+    }
+  }
+
+  async function handleLoadPinterestUrl() {
+    const url = pinterestUrlInput.trim();
+    if (!url || isLoadingPinterestUrl) return;
+    setIsLoadingPinterestUrl(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/video-ads/pinterest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = (await res.json()) as { imageUrl?: string; error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Impossible de charger l'image depuis ce lien.");
+        return;
+      }
+      setSelectedPinterestUrl(data.imageUrl!);
+      setPinterestPreview(data.imageUrl!);
+      setPinterestFile(null);
+      setSwappedPreviewUrl(null);
+    } catch {
+      setError("Erreur réseau lors du chargement du lien Pinterest.");
+    } finally {
+      setIsLoadingPinterestUrl(false);
+    }
+  }
+
   function handleReset() {
     stopPolling();
     setPhase("idle");
@@ -757,6 +852,14 @@ export default function VideoAdsPage() {
     setSelectedStoryboard(null);
     setStoryboardProductHeadline("");
     setStoryboardProductCTA("");
+    setPinterestFile(null);
+    setPinterestPreview(null);
+    setSwappedPreviewUrl(null);
+    setPinterestQuery("");
+    setPinterestResults([]);
+    setSelectedPinterestUrl(null);
+    setPinterestMode("search");
+    setPinterestUrlInput("");
     setError(null);
   }
 
@@ -841,6 +944,21 @@ export default function VideoAdsPage() {
 
   // Avatar generation
   const [avatarTab, setAvatarTab] = useState<"library" | "generate" | "video" | "persons">("library");
+
+  // Pinterest face swap
+  const [pinterestFile, setPinterestFile] = useState<File | null>(null);
+  const [pinterestPreview, setPinterestPreview] = useState<string | null>(null);
+  const [swappedPreviewUrl, setSwappedPreviewUrl] = useState<string | null>(null);
+  const [isSwapping, setIsSwapping] = useState(false);
+  // Pinterest in-app search
+  const [pinterestQuery, setPinterestQuery] = useState("");
+  const [pinterestResults, setPinterestResults] = useState<PinterestResult[]>([]);
+  const [isSearchingPinterest, setIsSearchingPinterest] = useState(false);
+  const [selectedPinterestUrl, setSelectedPinterestUrl] = useState<string | null>(null);
+  // Pinterest mode toggle (search vs link)
+  const [pinterestMode, setPinterestMode] = useState<"search" | "url">("search");
+  const [pinterestUrlInput, setPinterestUrlInput] = useState("");
+  const [isLoadingPinterestUrl, setIsLoadingPinterestUrl] = useState(false);
   const [avatarGenDesc, setAvatarGenDesc] = useState("");
   const [avatarGenStyle, setAvatarGenStyle] = useState<"studio" | "lifestyle" | "business" | "casual">("studio");
   const [isGeneratingAvatar, setIsGeneratingAvatar] = useState(false);
@@ -1470,14 +1588,20 @@ export default function VideoAdsPage() {
               </div>
             </Card>
 
-            {/* ── Banque de formats UGC ──────────────────────────────────────── */}
-            <div style={selectedStoryboard ? { opacity: 0.5, pointerEvents: "none" } : undefined}>
+            {/* ── Scène Pinterest ──────────────────────────────────────────── */}
             <Card>
               <div className="flex items-center justify-between mb-3">
-                <SectionLabel icon={<Clapperboard size={15} />} label="Format de scène" />
-                {selectedFormatId && (
+                <SectionLabel icon={<span style={{ fontSize: 14 }}>📌</span>} label="Scène Pinterest" />
+                {(selectedPinterestUrl ?? pinterestFile ?? swappedPreviewUrl) && (
                   <button
-                    onClick={() => { setSelectedFormatId(null); setAnimationPrompt(""); }}
+                    onClick={() => {
+                      setSelectedPinterestUrl(null);
+                      setPinterestPreview(null);
+                      setPinterestFile(null);
+                      setSwappedPreviewUrl(null);
+                      setPinterestResults([]);
+                      setPinterestQuery("");
+                    }}
                     className="text-[10px] px-2 py-1 rounded-[6px] transition-colors"
                     style={{ color: "var(--fg-muted)", border: "1px solid var(--line)" }}
                   >
@@ -1486,74 +1610,242 @@ export default function VideoAdsPage() {
                 )}
               </div>
 
-              {/* Category tabs */}
-              <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3 scrollbar-hide">
-                {UGC_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setFormatCategory(cat.id)}
-                    className="flex-shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all"
-                    style={{
-                      background: formatCategory === cat.id ? "var(--emerald-fg)" : "var(--bg-secondary)",
-                      color: formatCategory === cat.id ? "#fff" : "var(--fg-muted)",
-                      border: `1px solid ${formatCategory === cat.id ? "var(--emerald-fg)" : "var(--line)"}`,
-                    }}
-                  >
-                    <span>{cat.icon}</span>
-                    <span>{cat.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Format grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
-                {UGC_FORMATS.filter(
-                  (f) => formatCategory === "all" || f.category === formatCategory
-                ).map((fmt) => {
-                  const isSelected = selectedFormatId === fmt.id;
-                  return (
-                    <button
-                      key={fmt.id}
-                      onClick={() => {
-                        setSelectedFormatId(fmt.id);
-                        setAnimationPrompt(buildFormatPrompt(fmt));
-                        setMovementType(fmt.movement);
-                      }}
-                      className="rounded-[10px] p-2.5 text-left transition-all"
-                      style={{
-                        background: isSelected ? "var(--emerald-soft)" : "var(--bg-secondary)",
-                        border: `1.5px solid ${isSelected ? "var(--emerald-line)" : "var(--line)"}`,
-                      }}
-                    >
-                      <div className="text-base leading-none mb-1">{fmt.icon}</div>
-                      <div
-                        className="text-[11px] font-semibold leading-tight"
-                        style={{ color: isSelected ? "var(--emerald-fg)" : "var(--fg)" }}
-                      >
-                        {fmt.label}
-                      </div>
-                      <div
-                        className="text-[9px] mt-0.5 leading-snug line-clamp-2"
-                        style={{ color: "var(--fg-muted)" }}
-                      >
-                        {fmt.setting}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {selectedFormatId && (
+              {/* Avatar prereq warning */}
+              {!selectedAvatarId && !hasBaseVideo && (
                 <div
-                  className="mt-3 p-2.5 rounded-[8px] text-[10px] leading-relaxed"
-                  style={{ background: "var(--emerald-soft)", color: "var(--emerald-fg)", border: "1px solid var(--emerald-line)" }}
+                  className="rounded-[8px] p-2.5 text-[10px] mb-3"
+                  style={{ background: "var(--amber-soft)", color: "var(--amber-fg)", border: "1px solid var(--amber-line)" }}
                 >
-                  <span className="font-semibold">Format sélectionné : </span>
-                  {UGC_FORMATS.find(f => f.id === selectedFormatId)?.label} — scène + tenue de l&apos;avatar injectées dans les instructions vidéo.
+                  Sélectionne d&apos;abord un avatar dans la section ci-dessous (ton visage source pour le swap).
                 </div>
               )}
+
+              {/* Hidden Pinterest file input */}
+              <input
+                ref={pinterestInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  setPinterestFile(f);
+                  setPinterestPreview(URL.createObjectURL(f));
+                  setSelectedPinterestUrl(null);
+                  setSwappedPreviewUrl(null);
+                }}
+              />
+
+              {swappedPreviewUrl ? (
+                /* ── Résultat swap ── */
+                <div className="space-y-2">
+                  <div className="rounded-[10px] overflow-hidden" style={{ border: "1px solid var(--emerald-line)" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={swappedPreviewUrl} alt="Résultat face swap" className="w-full object-contain" />
+                    <p
+                      className="text-[9px] text-center py-1.5 font-semibold"
+                      style={{ color: "var(--emerald-fg)", background: "var(--emerald-soft)" }}
+                    >
+                      ✓ Visage swappé — cette image sera utilisée pour la génération vidéo
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Mode toggle */}
+                  <div className="flex rounded-[8px] overflow-hidden" style={{ border: "1px solid var(--line)" }}>
+                    <button
+                      onClick={() => setPinterestMode("search")}
+                      className="flex-1 py-1.5 text-[10px] font-semibold transition-colors"
+                      style={{
+                        background: pinterestMode === "search" ? "var(--emerald-fg)" : "var(--bg-secondary)",
+                        color: pinterestMode === "search" ? "#fff" : "var(--fg-muted)",
+                        borderRight: "1px solid var(--line)",
+                      }}
+                    >
+                      🔍 Recherche
+                    </button>
+                    <button
+                      onClick={() => setPinterestMode("url")}
+                      className="flex-1 py-1.5 text-[10px] font-semibold transition-colors"
+                      style={{
+                        background: pinterestMode === "url" ? "var(--emerald-fg)" : "var(--bg-secondary)",
+                        color: pinterestMode === "url" ? "#fff" : "var(--fg-muted)",
+                      }}
+                    >
+                      🔗 Lien
+                    </button>
+                  </div>
+
+                  {pinterestMode === "url" ? (
+                    /* ── Mode lien ── */
+                    <div className="space-y-2">
+                      <div className="flex gap-1.5">
+                        <input
+                          type="url"
+                          value={pinterestUrlInput}
+                          onChange={(e) => setPinterestUrlInput(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && handleLoadPinterestUrl()}
+                          placeholder="https://www.pinterest.com/pin/... ou i.pinimg.com/..."
+                          className="flex-1 rounded-[8px] px-2.5 py-1.5 text-[10px] outline-none"
+                          style={{ background: "var(--bg-secondary)", border: "1px solid var(--line)", color: "var(--fg)" }}
+                        />
+                        <button
+                          onClick={handleLoadPinterestUrl}
+                          disabled={!pinterestUrlInput.trim() || isLoadingPinterestUrl}
+                          className="rounded-[8px] px-2.5 py-1.5 text-[10px] font-semibold transition-colors"
+                          style={{
+                            background: "var(--emerald-fg)",
+                            color: "#fff",
+                            opacity: !pinterestUrlInput.trim() || isLoadingPinterestUrl ? 0.5 : 1,
+                            cursor: !pinterestUrlInput.trim() || isLoadingPinterestUrl ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {isLoadingPinterestUrl ? <Loader2 size={10} className="animate-spin" /> : "↗"}
+                        </button>
+                      </div>
+                      <p className="text-[9px]" style={{ color: "var(--fg-muted)" }}>
+                        Lien d&apos;un pin Pinterest, d&apos;un board, ou URL directe pinimg.com
+                      </p>
+                    </div>
+                  ) : (
+                    /* ── Mode recherche ── */
+                    <>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={pinterestQuery}
+                          onChange={(e) => setPinterestQuery(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && handlePinterestSearch()}
+                          placeholder="Ex: femme lifestyle appartement..."
+                          className="flex-1 rounded-[8px] px-2.5 py-1.5 text-[10px] outline-none"
+                          style={{ background: "var(--bg-secondary)", border: "1px solid var(--line)", color: "var(--fg)" }}
+                        />
+                        <button
+                          onClick={handlePinterestSearch}
+                          disabled={!pinterestQuery.trim() || isSearchingPinterest}
+                          className="rounded-[8px] px-2.5 py-1.5 text-[10px] font-semibold transition-colors"
+                          style={{
+                            background: "var(--emerald-fg)",
+                            color: "#fff",
+                            opacity: !pinterestQuery.trim() || isSearchingPinterest ? 0.5 : 1,
+                            cursor: !pinterestQuery.trim() || isSearchingPinterest ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {isSearchingPinterest ? <Loader2 size={10} className="animate-spin" /> : "🔍"}
+                        </button>
+                      </div>
+
+                      {isSearchingPinterest && (
+                        <div className="flex items-center justify-center py-6 gap-2" style={{ color: "var(--fg-muted)" }}>
+                          <Loader2 size={14} className="animate-spin" />
+                          <span className="text-[10px]">Recherche Pinterest...</span>
+                        </div>
+                      )}
+
+                      {!isSearchingPinterest && pinterestResults.length > 0 && (
+                        <div className="grid grid-cols-4 gap-1.5 max-h-[280px] overflow-y-auto pr-1">
+                          {pinterestResults.map((r, i) => (
+                            <button
+                              key={i}
+                              onClick={() => {
+                                setSelectedPinterestUrl(r.imageUrl);
+                                setPinterestPreview(r.thumbnailUrl);
+                                setPinterestFile(null);
+                                setSwappedPreviewUrl(null);
+                              }}
+                              className="aspect-square rounded-[6px] overflow-hidden transition-all"
+                              style={{
+                                border: selectedPinterestUrl === r.imageUrl ? "2px solid var(--emerald-fg)" : "2px solid transparent",
+                                padding: 0,
+                              }}
+                              title={r.title}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={r.thumbnailUrl}
+                                alt={r.title}
+                                className="w-full h-full object-cover"
+                                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {!isSearchingPinterest && pinterestResults.length === 0 && !pinterestPreview && (
+                        <button
+                          onClick={() => pinterestInputRef.current?.click()}
+                          className="w-full rounded-[8px] py-3 text-[10px] transition-colors"
+                          style={{ background: "var(--bg-secondary)", border: "1px dashed var(--line)", color: "var(--fg-muted)" }}
+                        >
+                          ou dépose une photo manuellement
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {/* Selected preview — commun aux deux modes */}
+                  {pinterestPreview && (
+                    <div className="relative rounded-[8px] overflow-hidden" style={{ border: "1px solid var(--emerald-line)" }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={pinterestPreview} alt="Scène sélectionnée" className="w-full object-cover" style={{ maxHeight: 160 }} />
+                      <button
+                        onClick={() => {
+                          setSelectedPinterestUrl(null);
+                          setPinterestPreview(null);
+                          setPinterestFile(null);
+                          setPinterestUrlInput("");
+                        }}
+                        className="absolute top-1 right-1 rounded-full w-5 h-5 flex items-center justify-center text-[9px] font-bold"
+                        style={{ background: "rgba(0,0,0,0.6)", color: "#fff" }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Swap CTA — visible dès qu'une scène est sélectionnée */}
+                  {(pinterestPreview ?? pinterestFile) && (
+                    <button
+                      onClick={handleFaceSwap}
+                      disabled={(!pinterestFile && !selectedPinterestUrl) || !hasAvatar || !jobId || isSwapping}
+                      className="w-full rounded-[10px] py-2.5 text-xs font-semibold transition-all inline-flex items-center justify-center gap-1.5"
+                      style={{
+                        background:
+                          (!pinterestFile && !selectedPinterestUrl) || !hasAvatar || !jobId
+                            ? "var(--bg-secondary)"
+                            : "var(--emerald-fg)",
+                        color:
+                          (!pinterestFile && !selectedPinterestUrl) || !hasAvatar || !jobId
+                            ? "var(--fg-muted)"
+                            : "#fff",
+                        opacity: isSwapping ? 0.7 : 1,
+                        cursor:
+                          (!pinterestFile && !selectedPinterestUrl) || !hasAvatar || !jobId || isSwapping
+                            ? "not-allowed"
+                            : "pointer",
+                      }}
+                    >
+                      {isSwapping ? (
+                        <>
+                          <Loader2 size={11} className="animate-spin" />
+                          Swap en cours...
+                        </>
+                      ) : !hasAvatar || !jobId ? (
+                        "Sélectionne un avatar d'abord"
+                      ) : (
+                        "Swapper mon visage · 5 crédits"
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <p className="text-[9px] mt-3 text-center" style={{ color: "var(--fg-muted)" }}>
+                gpt-image-1 injecte ton visage dans la composition Pinterest · Seedance recommandé ensuite
+              </p>
             </Card>
-            </div>
 
             <div className="grid grid-cols-[1fr_1.6fr] gap-5 items-start">
               {/* Left col — Avatar */}
