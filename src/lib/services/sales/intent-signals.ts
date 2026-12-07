@@ -390,6 +390,10 @@ export async function processAndSaveSignals(
         name: "prospect/created",
         data: { prospectId: newProspect.id, workspaceId, userId },
       }).catch(() => {/* fire-and-forget */});
+      await inngest.send({
+        name: "signal/prospect-fusion",
+        data: { prospectId: newProspect.id, workspaceId },
+      }).catch(() => {/* fire-and-forget */});
     } catch (err) {
       console.error(`[IntentSignals] Failed to create lead for ${job.companyName}:`, err);
       // Continue avec les autres offres
@@ -500,6 +504,10 @@ export async function saveSignalToCrm(
         workspaceId,
       },
     });
+    await inngest.send({
+      name: "signal/prospect-fusion",
+      data: { prospectId: prospect.id, workspaceId },
+    }).catch(() => {/* fire-and-forget */});
     return { success: true, prospectId: prospect.id };
   } catch (err) {
     console.error("[IntentSignals] saveSignalToCrm failed:", err);

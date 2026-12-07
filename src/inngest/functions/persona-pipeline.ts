@@ -161,6 +161,10 @@ export const runPersonaPipeline = inngest.createFunction(
                 select: { id: true },
               });
               ids.push(prospect.id);
+              await inngest.send({
+                name: "signal/prospect-fusion",
+                data: { prospectId: prospect.id, workspaceId },
+              }).catch(() => {/* fire-and-forget */});
             } catch { /* duplicate */ }
           }
           return ids;

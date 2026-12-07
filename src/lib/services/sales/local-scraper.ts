@@ -231,6 +231,7 @@ export async function bulkProcessLocalLeads(
           aiSummary: lead.aiSummary,
           platform: "LOCAL",
           workspaceId,
+          enrichmentData: { localPainTag: lead.tag },
         },
         select: { id: true, name: true, email: true, company: true, jobTitle: true },
       });
@@ -239,6 +240,10 @@ export async function bulkProcessLocalLeads(
       await inngest.send({
         name: "prospect/created",
         data: { prospectId: prospect.id, workspaceId, userId },
+      }).catch(() => {/* fire-and-forget */});
+      await inngest.send({
+        name: "signal/prospect-fusion",
+        data: { prospectId: prospect.id, workspaceId },
       }).catch(() => {/* fire-and-forget */});
     } catch (err) {
       console.error(`[LocalScraper] Failed to create ${lead.name}:`, err);

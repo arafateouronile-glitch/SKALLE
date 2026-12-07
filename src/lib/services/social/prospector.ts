@@ -18,6 +18,7 @@ import { refreshTokenIfNeeded } from "@/lib/services/meta/token-manager";
 import { generateOpeningMessageVariants } from "@/lib/services/social/closer";
 import { getExternalIntegrationKey } from "@/lib/services/integrations/external";
 import { FAR_FUTURE } from "@/lib/services/smart-sequence-processor";
+import { inngest } from "@/inngest/client";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 📌 TYPES
@@ -885,6 +886,12 @@ export async function captureWarmProspect(interactionId: string): Promise<Captur
   // 3. Tagger le signal chaud — pas de séquence, pas d'envoi.
   const score = computeWarmScore(interaction.type as InteractionType, !!interaction.interactionText);
   await tagWarmSignal(prospect.id, interaction.type, score);
+
+  // 4. Fusion multi-signal — no-op si l'entreprise du prospect est inconnue (cf. signal-fusion.ts)
+  await inngest.send({
+    name: "signal/prospect-fusion",
+    data: { prospectId: prospect.id, workspaceId },
+  }).catch(() => {/* fire-and-forget */});
 
   return { prospectId: prospect.id, tagged: true, skipped: false };
 }
