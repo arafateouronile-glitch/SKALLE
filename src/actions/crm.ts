@@ -49,7 +49,10 @@ function sourceFilterToWhere(
   };
   if (sourceFilter === "all") return base;
   if (sourceFilter === "LINKEDIN")
-    return { ...base, OR: [{ source: "LINKEDIN" }, { platform: "LINKEDIN" }] };
+    return {
+      ...base,
+      OR: [{ source: "LINKEDIN" }, { source: "APOLLO_ICP_MATCH" }, { platform: "LINKEDIN" }],
+    };
   if (sourceFilter === "FACEBOOK_GROUP")
     return { ...base, OR: [{ source: "FACEBOOK_GROUP" }, { platform: "FACEBOOK" }] };
   if (sourceFilter === "INSTAGRAM_HASHTAG")

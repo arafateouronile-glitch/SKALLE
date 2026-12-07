@@ -1,9 +1,9 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
 import { AppSidebar } from "@/components/modules/app-sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { CreditsProvider } from "@/components/providers/credits-provider";
+import { CmoAccessGate } from "@/components/modules/cmo-access-gate";
 import prisma from "@/lib/prisma";
 import { Zap, ArrowRight } from "lucide-react";
 import Link from "next/link";
@@ -75,14 +75,6 @@ export default async function CmoWorkspaceLayout({
   }
   if (needsOnboarding) redirect("/onboarding");
 
-  const headersList = await headers();
-  const pathname = headersList.get("x-pathname") ?? headersList.get("x-invoke-path") ?? "";
-  const isSettingsPage = pathname.includes("/marketing-os/settings");
-
-  if (!hasCmoAccess && !isSettingsPage) {
-    return <UpgradeToCmo />;
-  }
-
   // Crédits réels pour le sidebar
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
@@ -97,7 +89,11 @@ export default async function CmoWorkspaceLayout({
       <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--fg)" }}>
         <AppSidebar os="cmo" user={session.user} credits={credits} plan={plan} />
         <div className="pl-[220px]">
-          <main className="p-6 animate-stagger">{children}</main>
+          <main className="p-6 animate-stagger">
+            <CmoAccessGate hasCmoAccess={hasCmoAccess} fallback={<UpgradeToCmo />}>
+              {children}
+            </CmoAccessGate>
+          </main>
         </div>
         <Toaster />
       </div>
