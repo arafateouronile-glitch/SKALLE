@@ -13,8 +13,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Stripe (et autres paquets Node CJS) doit être résolu côté serveur sans bundling Turbopack
-  serverExternalPackages: ["stripe"],
+  // Paquets Node.js natifs à exclure du bundle Turbopack/webpack
+  serverExternalPackages: ["stripe", "ffmpeg-static"],
 
   images: {
     remotePatterns: [
